@@ -4,21 +4,17 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import Link from 'next/link';
-import { 
-  Menu, 
-  User, 
-  LogOut, 
-  ChevronDown, 
-  Search, 
-  X, 
-  Users, 
-  Map, 
-  CreditCard, 
-  FileText, 
-  BookOpen,
+import {
+  Menu,
+  LogOut,
+  ChevronDown,
+  Search,
+  X,
+  Users,
+  Map,
+  CreditCard,
+  FileText,
   Loader2,
-  ShieldAlert,
-  Bell
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -107,6 +103,18 @@ export default function Header() {
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  const formatCurrency = (amount?: number | string | null) => {
+    const numeric = typeof amount === 'string' ? Number(amount) : amount;
+    const safeValue =
+      numeric !== undefined && numeric !== null && Number.isFinite(numeric)
+        ? numeric
+        : 0;
+    return new Intl.NumberFormat('pt-BR', {
+      style: 'currency',
+      currency: 'BRL',
+    }).format(safeValue);
+  };
 
   const totalResults = searchResults
     ? searchResults.users.length +
@@ -273,7 +281,7 @@ export default function Header() {
                           <div>
                             <p className="font-mono text-slate-900">ID: {p.id.substring(0, 8)}...</p>
                             <p className="text-[11px] text-slate-500">
-                              R$ {(p.finalAmount / 100).toFixed(2)} - {new Date(p.createdAt).toLocaleDateString('pt-BR')}
+                              {formatCurrency(p.finalAmount)} - {new Date(p.createdAt).toLocaleDateString('pt-BR')}
                             </p>
                           </div>
                           <span className="text-[10px] px-2 py-0.5 rounded bg-purple-50 text-purple-700 font-medium">

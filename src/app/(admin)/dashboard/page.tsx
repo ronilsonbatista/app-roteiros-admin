@@ -2,13 +2,12 @@
 
 import React, { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
-import { 
-  UsersRound, 
-  Globe, 
-  Crown, 
-  CreditCard, 
-  Coins, 
-  Sparkles, 
+import {
+  UsersRound,
+  Globe,
+  CreditCard,
+  Coins,
+  Sparkles,
   AlertTriangle,
   RefreshCw,
   Server,
@@ -18,105 +17,144 @@ import {
   MapPin,
   TrendingUp,
   ArrowRight,
-  Shield,
-  Activity,
   Layers,
-  BarChart3,
-  UserCheck,
   Mail,
-  Receipt
+  Receipt,
 } from 'lucide-react';
 import { useUser } from '@/app/(admin)/layout';
-import { 
-  getDashboardOverview, 
-  DashboardOverview 
+import {
+  getDashboardOverview,
+  getDashboardFunnel,
+  DashboardOverview,
+  DashboardFunnelResponse,
 } from '@/services/dashboard.service';
 import { getProviderHealth, ProviderHealthResponse } from '@/services/system.service';
-import { getFunnel, FunnelStats } from '@/services/analytics.service';
 import { PageHeader } from '@/components/admin/page-header';
 import { MetricCard } from '@/components/admin/metric-card';
 import { StatusBadge } from '@/components/admin/status-badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+
+type DateFilter = 'today' | '7d' | '30d' | 'all';
+
+function buildDateRange(dateFilter: DateFilter): { startDate?: string; endDate?: string } {
+  if (dateFilter === 'all') {
+    return {};
+  }
+
+  const now = new Date();
+  let startDate: string | undefined;
+
+  if (dateFilter === 'today') {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    startDate = today.toISOString();
+  } else if (dateFilter === '7d') {
+    const d7 = new Date();
+    d7.setDate(d7.getDate() - 7);
+    startDate = d7.toISOString();
+  } else if (dateFilter === '30d') {
+    const d30 = new Date();
+    d30.setDate(d30.getDate() - 30);
+    startDate = d30.toISOString();
+  }
+
+  return { startDate, endDate: now.toISOString() };
+}
 
 export default function DashboardPage() {
   const { user } = useUser();
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [providerHealth, setProviderHealth] = useState<ProviderHealthResponse | null>(null);
-  const [funnel, setFunnel] = useState<FunnelStats | null>(null);
-  const [dateFilter, setDateFilter] = useState<'today' | '7d' | '30d' | 'all'>('30d');
-  const [activeTab, setActiveTab] = useState('overview');
+  const [funnel, setFunnel] = useState<DashboardFunnelResponse | null>(null);
+  const [dateFilter, setDateFilter] = useState<DateFilter>('30d');
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const userName = user?.name || 'Administrador';
 
-  const fetchData = useCallback(async (showRefreshingState = false) => {
-    if (showRefreshingState) {
-      setIsRefreshing(true);
-    } else {
-      setIsLoading(true);
-    }
+  const loadDashboard = useCallback(async (filter: DateFilter) => {
+    const { startDate, endDate } = buildDateRange(filter);
+    const [overviewRes, healthRes, funnelRes] = await Promise.all([
+      getDashboardOverview(),
+      getProviderHealth().catch(() => null),
+      getDashboardFunnel(startDate, endDate).catch(() => null),
+    ]);
+    return { overviewRes, healthRes, funnelRes };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const run = async () => {
+      try {
+        const { overviewRes, healthRes, funnelRes } = await loadDashboard(dateFilter);
+        if (cancelled) return;
+        setOverview(overviewRes);
+        setProviderHealth(healthRes);
+        setFunnel(funnelRes);
+        setError(null);
+      } catch (err: unknown) {
+        if (cancelled) return;
+        console.error('Error fetching dashboard data:', err);
+        setError('Não foi possível carregar os dados do painel.');
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+          setIsRefreshing(false);
+        }
+      }
+    };
+
+    void run();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [dateFilter, loadDashboard]);
+
+  const handleRefresh = async () => {
+    setIsRefreshing(true);
     setError(null);
-
-    let startDate: string | undefined;
-    const now = new Date();
-    if (dateFilter === 'today') {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      startDate = today.toISOString();
-    } else if (dateFilter === '7d') {
-      const d7 = new Date();
-      d7.setDate(d7.getDate() - 7);
-      startDate = d7.toISOString();
-    } else if (dateFilter === '30d') {
-      const d30 = new Date();
-      d30.setDate(d30.getDate() - 30);
-      startDate = d30.toISOString();
-    }
-
     try {
-      const [overviewRes, healthRes, funnelRes] = await Promise.all([
-        getDashboardOverview(),
-        getProviderHealth().catch(() => null),
-        getFunnel(startDate, now.toISOString()).catch(() => null),
-      ]);
-
+      const { overviewRes, healthRes, funnelRes } = await loadDashboard(dateFilter);
       setOverview(overviewRes);
       setProviderHealth(healthRes);
       setFunnel(funnelRes);
-    } catch (err: any) {
-      console.error('Error fetching dashboard data:', err);
+    } catch (err: unknown) {
+      console.error('Error refreshing dashboard data:', err);
       setError('Não foi possível carregar os dados do painel.');
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [dateFilter]);
+  };
 
-  useEffect(() => {
-    fetchData();
-  }, [fetchData]);
-
-  const formatCurrency = (val?: number) => {
-    if (val === undefined || val === null) return 'R$ 0,00';
+  const formatCurrency = (val?: number | null) => {
+    if (val === undefined || val === null || !Number.isFinite(val)) return 'R$ 0,00';
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val);
   };
 
-  const totalUsers = overview?.totalUsers ?? overview?.total_users ?? 0;
-  const totalTrips = overview?.totalTrips ?? overview?.total_trips ?? 0;
-  const premiumTrips = overview?.premiumTrips ?? overview?.premium_trips ?? 0;
-  const paidPurchases = overview?.paidPurchases ?? overview?.paid_purchases ?? 0;
-  const pendingPurchases = overview?.pendingPurchases ?? overview?.pending_purchases ?? 0;
-  const totalRevenue = overview?.totalRevenue ?? overview?.total_revenue ?? 0;
-  const aiRequests = overview?.aiRequestsCount ?? overview?.aiRequests ?? 0;
+  const totalUsers = overview?.users.total ?? 0;
+  const newUsersLast30Days = overview?.users.newLast30Days ?? 0;
+  const totalTrips = overview?.trips.total ?? 0;
+  const premiumTrips = overview?.trips.premiumUnlocked ?? 0;
+  const paidPurchases = overview?.billing.paidPurchases ?? 0;
+  const pendingPurchases = overview?.billing.pendingPurchases ?? 0;
+  const totalRevenue = overview?.billing.totalRevenue ?? 0;
+  const aiRequests = overview?.ai.totalRequests ?? 0;
+  const aiSuccessRequests = overview?.ai.successRequests ?? 0;
+  const aiFailedRequests = overview?.ai.failedRequests ?? 0;
 
   const averageTicket = paidPurchases > 0 ? totalRevenue / paidPurchases : 0;
-  const overallConversion = funnel?.summary?.overallConversionRate ?? 0;
 
-  // Provider Health summary formatting
+  const funnelStages = Array.isArray(funnel?.stages) ? funnel.stages : [];
+  const paidStage =
+    funnelStages.find((stage) => stage.id === 'PURCHASE_PAID') ??
+    funnelStages[funnelStages.length - 1];
+  const overallConversion = paidStage?.conversionFromTop ?? 0;
+
   const getProviderStatusKey = (providerObj?: { status?: string; configured?: boolean }) => {
     if (!providerObj) return 'NOT_CONFIGURED';
     if (providerObj.configured === false) return 'NOT_CONFIGURED';
@@ -135,8 +173,8 @@ export default function DashboardPage() {
         </div>
         <h3 className="text-base font-bold text-slate-900 mb-1">Falha na Comunicação</h3>
         <p className="text-slate-500 text-xs max-w-md mb-4">{error}</p>
-        <Button 
-          onClick={() => fetchData()}
+        <Button
+          onClick={() => void handleRefresh()}
           className="bg-[#001F5B] hover:bg-[#FF6A00] text-white flex items-center gap-2 cursor-pointer rounded-lg h-9 px-4 text-xs font-semibold"
         >
           <RefreshCw className="w-3.5 h-3.5" />
@@ -159,7 +197,7 @@ export default function DashboardPage() {
             {/* Period Selector Tabs */}
             <div className="bg-white p-1 rounded-lg border border-slate-200/90 shadow-2xs flex items-center text-xs">
               {(['today', '7d', '30d', 'all'] as const).map((filter) => {
-                const labels: Record<string, string> = {
+                const labels: Record<DateFilter, string> = {
                   today: 'Hoje',
                   '7d': '7 dias',
                   '30d': '30 dias',
@@ -169,7 +207,12 @@ export default function DashboardPage() {
                 return (
                   <button
                     key={filter}
-                    onClick={() => setDateFilter(filter)}
+                    onClick={() => {
+                      if (filter !== dateFilter) {
+                        setIsRefreshing(true);
+                        setDateFilter(filter);
+                      }
+                    }}
                     className={`px-3 py-1 rounded-md text-xs font-medium transition-all ${
                       isSelected
                         ? 'bg-[#001F5B] text-white font-semibold shadow-2xs'
@@ -182,11 +225,11 @@ export default function DashboardPage() {
               })}
             </div>
 
-            <Button 
+            <Button
               variant="outline"
               size="sm"
               disabled={isLoading || isRefreshing}
-              onClick={() => fetchData(true)}
+              onClick={() => void handleRefresh()}
               className="text-xs h-8 bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
               title="Atualizar dados"
             >
@@ -218,7 +261,7 @@ export default function DashboardPage() {
         <MetricCard
           title="CLIENTES CADASTRADOS"
           value={totalUsers}
-          subtitle="Base total de usuários"
+          subtitle={`+${newUsersLast30Days} novos nos últimos 30 dias`}
           icon={UsersRound}
           href="/customers"
         />
@@ -226,7 +269,7 @@ export default function DashboardPage() {
         <MetricCard
           title="TICKET MÉDIO"
           value={formatCurrency(averageTicket)}
-          subtitle={`Faturamento por compra paga`}
+          subtitle="Faturamento por compra paga"
           icon={Receipt}
           href="/billing"
         />
@@ -245,7 +288,7 @@ export default function DashboardPage() {
         <MetricCard
           title="GERAÇÕES DE ROTEIRO POR IA"
           value={aiRequests}
-          subtitle="Solicitações via OpenAI GPT"
+          subtitle={`${aiSuccessRequests} sucesso • ${aiFailedRequests} falhas`}
           icon={Sparkles}
           href="/intelligence"
         />
@@ -260,7 +303,7 @@ export default function DashboardPage() {
       </div>
 
       {/* Conversion Funnel Breakdown Section */}
-      {funnel && Array.isArray(funnel.funnel) && funnel.funnel.length > 0 && (
+      {funnelStages.length > 0 && (
         <Card className="p-5 bg-white border border-slate-200/90 shadow-2xs space-y-4 rounded-xl">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
             <div>
@@ -272,8 +315,8 @@ export default function DashboardPage() {
                 Acompanhamento contínuo da jornada do cliente do onboarding ao checkout.
               </p>
             </div>
-            <Link 
-              href="/leads" 
+            <Link
+              href="/leads"
               className="text-xs text-[#001F5B] hover:text-[#FF6A00] font-semibold flex items-center gap-1 transition-colors self-start sm:self-auto"
             >
               Ver Módulo de Leads <ArrowRight className="w-3.5 h-3.5" />
@@ -281,23 +324,30 @@ export default function DashboardPage() {
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
-            {funnel.funnel.map((st, i) => (
-              <div 
-                key={st.stage} 
+            {funnelStages.map((st, i) => (
+              <div
+                key={st.id}
                 className="p-3 rounded-lg bg-slate-50/70 border border-slate-200/60 flex flex-col justify-between hover:bg-white hover:shadow-2xs transition-all"
               >
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 font-mono">
                   Etapa {i + 1}
                 </div>
-                <div className="text-xs font-semibold text-slate-800 mt-1 truncate" title={st.stage}>
-                  {st.stage}
+                <div className="text-xs font-semibold text-slate-800 mt-1 truncate" title={st.name}>
+                  {st.name}
                 </div>
                 <div className="text-xl font-bold text-slate-900 mt-2 font-sans">
                   {st.count}
                 </div>
                 <div className="text-[10px] text-slate-500 font-medium mt-1">
-                  {i === 0 ? 'Visitantes' : `${st.conversionFromPrevious}% conv.`}
+                  {i === 0
+                    ? 'Visitantes'
+                    : `${Number(st.conversionFromPrevious ?? 0).toFixed(1)}% conv.`}
                 </div>
+                {i > 0 && (
+                  <div className="text-[10px] text-slate-400 font-mono">
+                    {Number(st.conversionFromTop ?? 0).toFixed(1)}% do topo
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -325,46 +375,49 @@ export default function DashboardPage() {
           <CardContent className="pt-4">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {[
-                { 
-                  name: 'PostgreSQL DB', 
-                  desc: 'Banco relacional', 
+                {
+                  name: 'PostgreSQL DB',
+                  desc: 'Banco relacional',
                   key: getProviderStatusKey(providerHealth?.providers?.database),
-                  icon: Database 
+                  icon: Database,
                 },
-                { 
-                  name: 'OpenAI API', 
-                  desc: 'Síntese & Roteiros IA', 
+                {
+                  name: 'OpenAI API',
+                  desc: 'Síntese & Roteiros IA',
                   key: getProviderStatusKey(providerHealth?.providers?.openai),
-                  icon: Cpu 
+                  icon: Cpu,
                 },
-                { 
-                  name: 'Google Places', 
-                  desc: 'Geolocalização', 
+                {
+                  name: 'Google Places',
+                  desc: 'Geolocalização',
                   key: getProviderStatusKey(providerHealth?.providers?.googlePlaces),
-                  icon: MapPin 
+                  icon: MapPin,
                 },
-                { 
-                  name: 'Resend Email', 
-                  desc: 'Envio transacional', 
+                {
+                  name: 'Resend Email',
+                  desc: 'Envio transacional',
                   key: getProviderStatusKey(providerHealth?.providers?.email),
-                  icon: Mail 
+                  icon: Mail,
                 },
-                { 
-                  name: 'Mercado Pago', 
-                  desc: 'Gateway checkout', 
+                {
+                  name: 'Mercado Pago',
+                  desc: 'Gateway checkout',
                   key: getProviderStatusKey(providerHealth?.providers?.mercadoPago),
-                  icon: CreditCard 
+                  icon: CreditCard,
                 },
-                { 
-                  name: 'Armazenamento', 
-                  desc: 'Proxy de Mídia / S3', 
+                {
+                  name: 'Armazenamento',
+                  desc: 'Proxy de Mídia / S3',
                   key: getProviderStatusKey(providerHealth?.providers?.mediaStorage),
-                  icon: UploadCloud 
+                  icon: UploadCloud,
                 },
               ].map((item) => {
                 const ItemIcon = item.icon;
                 return (
-                  <div key={item.name} className="p-3 rounded-lg border border-slate-200/60 bg-slate-50/50 flex items-center justify-between gap-2">
+                  <div
+                    key={item.name}
+                    className="p-3 rounded-lg border border-slate-200/60 bg-slate-50/50 flex items-center justify-between gap-2"
+                  >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="p-1.5 rounded bg-white border border-slate-200/60 text-[#001F5B] shrink-0">
                         <ItemIcon className="w-3.5 h-3.5" />
@@ -426,7 +479,9 @@ export default function DashboardPage() {
           <div className="p-4 border-t border-slate-100 bg-slate-50/40 rounded-b-xl">
             <div className="flex items-center justify-between text-[11px] text-slate-500">
               <span className="font-semibold text-slate-700">Ambiente:</span>
-              <span className="font-mono bg-blue-50 text-blue-700 px-2 py-0.5 rounded font-bold">Produção / 2GO Core</span>
+              <span className="font-mono bg-blue-50 text-blue-700 px-2 py-0.5 rounded font-bold">
+                Produção / 2GO Core
+              </span>
             </div>
           </div>
         </Card>
