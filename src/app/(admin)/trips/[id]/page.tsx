@@ -29,6 +29,9 @@ import {
   substituteItineraryItem,
   getDayMealRecommendations,
   pinMealToItem,
+  unpinMealFromItem,
+  parseMealPinNotes,
+  getDisplayNotes,
   getItineraryItemDetails,
   getTripDaysCount,
   formatTripDestinationTitle,
@@ -42,6 +45,8 @@ import {
   TransitMode,
   ItemAlternative,
   AlternativesResponse,
+  AlternativesFilters,
+  AlternativesDurationBucket,
   MealRecommendation,
   VerifiedItemDetails
 } from '@/services/trips.service';
@@ -144,6 +149,10 @@ export default function TripDetailPage() {
   const [itemExternalLink, setItemExternalLink] = useState('');
   const [itemNotes, setItemNotes] = useState('');
   const [itemOrder, setItemOrder] = useState(1);
+  const [itemPlace, setItemPlace] = useState<PlaceSearchResult | null>(null);
+  const [itemPlaceQuery, setItemPlaceQuery] = useState('');
+  const [itemPlaceResults, setItemPlaceResults] = useState<PlaceSearchResult[]>([]);
+  const [isSearchingItemPlace, setIsSearchingItemPlace] = useState(false);
 
   // Form Fields - Participant Invitation
   const [participantEmail, setParticipantEmail] = useState('');
@@ -201,6 +210,8 @@ export default function TripDetailPage() {
   const [alternativesData, setAlternativesData] = useState<AlternativesResponse | null>(null);
   const [isLoadingAlternatives, setIsLoadingAlternatives] = useState(false);
   const [isSubstituting, setIsSubstituting] = useState(false);
+  const [alternativesFilters, setAlternativesFilters] = useState<AlternativesFilters>({});
+  const [alternativesSearch, setAlternativesSearch] = useState('');
 
   // Meal Recommendations Modal
   const [mealModalOpen, setMealModalOpen] = useState(false);
@@ -209,6 +220,7 @@ export default function TripDetailPage() {
   const [mealRecommendations, setMealRecommendations] = useState<MealRecommendation[]>([]);
   const [isLoadingMealRecs, setIsLoadingMealRecs] = useState(false);
   const [isPinningMeal, setIsPinningMeal] = useState(false);
+  const [unpinningItemId, setUnpinningItemId] = useState<string | null>(null);
 
   // Verified Details Drawer
   const [detailsDrawerOpen, setDetailsDrawerOpen] = useState(false);
@@ -367,6 +379,9 @@ export default function TripDetailPage() {
   const handleOpenItem = (dayId: string, item: ItineraryItem | null = null) => {
     setActiveDayId(dayId);
     setEditingItem(item);
+    setItemPlace(null);
+    setItemPlaceQuery('');
+    setItemPlaceResults([]);
     if (item) {
       setItemTitle(item.title);
       setItemDescription(item.description || '');
@@ -402,6 +417,28 @@ export default function TripDetailPage() {
     setItemDrawerOpen(true);
   };
 
+  const handleSearchItemPlace = async () => {
+    const query = itemPlaceQuery.trim();
+    if (!query) return;
+    setIsSearchingItemPlace(true);
+    try {
+      const results = await searchPlaces(query);
+      setItemPlaceResults(results);
+    } catch (err) {
+      console.error('Error searching places for item:', err);
+      alert('Erro ao buscar locais no Google Places.');
+    } finally {
+      setIsSearchingItemPlace(false);
+    }
+  };
+
+  const handleSelectItemPlace = (place: PlaceSearchResult) => {
+    setItemPlace(place);
+    setItemPlaceResults([]);
+    if (!itemTitle.trim()) setItemTitle(place.name);
+    if (!itemLocation.trim() && place.formattedAddress) setItemLocation(place.formattedAddress);
+  };
+
   const handleSaveItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!itemTitle.trim()) {
@@ -430,7 +467,18 @@ export default function TripDetailPage() {
         await updateItineraryItem(editingItem.id, payload);
         alert('Item de itinerário atualizado.');
       } else if (activeDayId) {
-        await createItineraryItem(activeDayId, payload);
+        await createItineraryItem(activeDayId, {
+          ...payload,
+          ...(itemPlace
+            ? {
+                providerPlaceId: itemPlace.providerPlaceId,
+                placeProvider: 'GOOGLE',
+                latitude: itemPlace.latitude,
+                longitude: itemPlace.longitude,
+                googleMapsLink: itemPlace.googleMapsUri,
+              }
+            : {}),
+        });
         alert('Item de itinerário adicionado.');
       }
       setItemDrawerOpen(false);
@@ -797,13 +845,10 @@ export default function TripDetailPage() {
   };
 
   // Alternatives & Substitution Handlers
-  const handleOpenAlternatives = async (item: ItineraryItem) => {
-    setSelectedItemForAlternatives(item);
-    setAlternativesData(null);
-    setAlternativesModalOpen(true);
+  const loadAlternatives = async (itemId: string, filters: AlternativesFilters) => {
     setIsLoadingAlternatives(true);
     try {
-      const data = await getItemAlternatives(item.id);
+      const data = await getItemAlternatives(itemId, filters);
       setAlternativesData(data);
     } catch (err: any) {
       console.error('Error loading alternatives:', err);
@@ -812,6 +857,33 @@ export default function TripDetailPage() {
       setIsLoadingAlternatives(false);
     }
   };
+
+  const handleOpenAlternatives = async (item: ItineraryItem) => {
+    setSelectedItemForAlternatives(item);
+    setAlternativesData(null);
+    setAlternativesFilters({});
+    setAlternativesSearch('');
+    setAlternativesModalOpen(true);
+    await loadAlternatives(item.id, {});
+  };
+
+  const handleChangeAlternativesFilters = (patch: Partial<AlternativesFilters>) => {
+    if (!selectedItemForAlternatives) return;
+    const next = { ...alternativesFilters, ...patch };
+    setAlternativesFilters(next);
+    loadAlternatives(selectedItemForAlternatives.id, next);
+  };
+
+  const handleClearAlternativesFilters = () => {
+    if (!selectedItemForAlternatives) return;
+    setAlternativesFilters({});
+    setAlternativesSearch('');
+    loadAlternatives(selectedItemForAlternatives.id, {});
+  };
+
+  const hasAlternativesFilters = Object.values(alternativesFilters).some(
+    (v) => v !== undefined && v !== '' && v !== false,
+  );
 
   const handleExecuteSubstitute = async (alt: ItemAlternative) => {
     if (!selectedItemForAlternatives || !alternativesData) return;
@@ -834,15 +906,15 @@ export default function TripDetailPage() {
     try {
       await substituteItineraryItem(selectedItemForAlternatives.id, {
         title: alt.title,
-        description: alt.description,
-        category: alt.category,
-        location: alt.location,
-        providerPlaceId: alt.providerPlaceId,
-        latitude: alt.latitude,
-        longitude: alt.longitude,
+        description: alt.description ?? undefined,
+        category: (alt.category as ItineraryCategory | undefined) ?? undefined,
+        location: alt.location ?? undefined,
+        providerPlaceId: alt.providerPlaceId ?? undefined,
+        latitude: alt.latitude ?? undefined,
+        longitude: alt.longitude ?? undefined,
         cost: alt.cost,
         currency: alt.currency,
-        duration: alt.duration,
+        duration: alt.duration ?? undefined,
         ticketStatus: alt.ticketStatus,
       });
       alert('Item substituído com sucesso e cronograma recalculado!');
@@ -876,20 +948,22 @@ export default function TripDetailPage() {
 
   const handleExecutePinMeal = async (rec: MealRecommendation) => {
     if (!selectedItemForMeal) return;
-    if (!window.confirm(`Fixar restaurante "${rec.title}" no item "${selectedItemForMeal.title}"?`)) return;
+    if (!window.confirm(`Fixar restaurante "${rec.name}" no item "${selectedItemForMeal.title}"?`)) return;
 
     setIsPinningMeal(true);
     try {
       await pinMealToItem(selectedItemForMeal.id, {
-        title: rec.title,
-        description: rec.description,
-        location: rec.location,
-        providerPlaceId: rec.providerPlaceId,
-        latitude: rec.latitude,
-        longitude: rec.longitude,
-        cost: rec.cost,
-        currency: rec.currency,
-        googleMapsLink: rec.googleMapsUri,
+        title: rec.name,
+        description: rec.cuisineType ?? undefined,
+        location: rec.address ?? undefined,
+        providerPlaceId: rec.providerPlaceId ?? undefined,
+        latitude: rec.latitude ?? undefined,
+        longitude: rec.longitude ?? undefined,
+        notes: rec.recommendedDish ?? undefined,
+        googleMapsLink: rec.googleMapsUri ?? undefined,
+        imageUrl: rec.imageUrl ?? undefined,
+        priceRange: rec.priceRange ?? undefined,
+        rating: rec.rating ?? undefined,
       });
       alert('Restaurante fixado com sucesso e deslocamentos recalculados!');
       setMealModalOpen(false);
@@ -899,6 +973,21 @@ export default function TripDetailPage() {
       alert(err.response?.data?.message || 'Erro ao fixar restaurante.');
     } finally {
       setIsPinningMeal(false);
+    }
+  };
+
+  const handleUnpinMeal = async (item: ItineraryItem) => {
+    if (!window.confirm(`Remover o restaurante fixado "${item.title}" e restaurar o slot de refeição?`)) return;
+    setUnpinningItemId(item.id);
+    try {
+      await unpinMealFromItem(item.id);
+      alert('Restaurante desafixado e slot de refeição restaurado.');
+      fetchTripDetails();
+    } catch (err: any) {
+      console.error('Error unpinning meal:', err);
+      alert(err.response?.data?.message || 'Erro ao desafixar restaurante.');
+    } finally {
+      setUnpinningItemId(null);
     }
   };
 
@@ -1465,6 +1554,19 @@ export default function TripDetailPage() {
                             }`}>
                               {part.accepted ? 'Aceitou' : 'Pendente'}
                             </span>
+                            {part.accepted && (
+                              <span
+                                className={`text-[8px] font-bold uppercase tracking-wider px-1 py-0.2 rounded ${
+                                  part.welcomeSeenAt
+                                    ? 'bg-sky-50 text-sky-700 border border-sky-100'
+                                    : 'bg-slate-100 text-slate-500 border border-slate-200'
+                                }`}
+                              >
+                                {part.welcomeSeenAt
+                                  ? `Boas-vindas vistas em ${formatDateTimePT(part.welcomeSeenAt)}`
+                                  : 'Boas-vindas pendentes'}
+                              </span>
+                            )}
                             <span className="text-[9px] text-slate-400">
                               Adicionado em: {formatDatePT(part.createdAt)}
                             </span>
@@ -1652,13 +1754,13 @@ export default function TripDetailPage() {
                                       </div>
                                     )}
 
-                                    {item.notes && (
+                                    {getDisplayNotes(item.notes) && (
                                       <div className="mt-1.5 p-2.5 bg-amber-50/80 border border-amber-200/70 rounded-xl text-[10px] text-slate-700 leading-relaxed font-medium">
                                         <div className="flex items-center gap-1 font-bold text-amber-800 mb-1">
                                           <Info className="w-3 h-3 text-amber-600 shrink-0" />
                                           Orientações Práticas, Deslocamento & Alternativas
                                         </div>
-                                        <p className="whitespace-pre-line text-slate-600">{item.notes}</p>
+                                        <p className="whitespace-pre-line text-slate-600">{getDisplayNotes(item.notes)}</p>
                                       </div>
                                     )}
 
@@ -1748,6 +1850,22 @@ export default function TripDetailPage() {
                                         >
                                           <Utensils className="w-3 h-3 text-amber-600" />
                                           Refeições
+                                        </Button>
+                                      )}
+
+                                      {/* Desafixar refeição */}
+                                      {['RESTAURANT', 'CAFE', 'BAR'].includes(item.category) &&
+                                        (parseMealPinNotes(item.notes) || item.providerPlaceId) && (
+                                        <Button
+                                          variant="outline"
+                                          size="sm"
+                                          disabled={unpinningItemId === item.id}
+                                          onClick={() => handleUnpinMeal(item)}
+                                          className="text-[10px] font-bold text-rose-700 border-rose-200 hover:bg-rose-50 cursor-pointer h-7 px-2 flex items-center gap-1"
+                                          title="Remover restaurante fixado e restaurar o slot Café/Almoço/Jantar"
+                                        >
+                                          <Utensils className="w-3 h-3 text-rose-600" />
+                                          {unpinningItemId === item.id ? 'Desafixando...' : 'Desafixar'}
                                         </Button>
                                       )}
 
@@ -2015,6 +2133,75 @@ export default function TripDetailPage() {
                   />
                 </div>
               </div>
+
+              {!editingItem && (
+                <div className="space-y-2 p-3 bg-slate-50 border border-slate-100 rounded-xl">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                    Vincular Google Place (opcional)
+                  </label>
+                  {itemPlace ? (
+                    <div className="flex items-start justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <strong className="text-slate-800 block truncate">{itemPlace.name}</strong>
+                        <span className="text-[10px] text-slate-500 block truncate">{itemPlace.formattedAddress}</span>
+                        <span className="text-[9px] font-mono text-slate-400 block truncate">
+                          providerPlaceId: {itemPlace.providerPlaceId}
+                        </span>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setItemPlace(null)}
+                        className="h-7 text-[10px] cursor-pointer"
+                      >
+                        Remover
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex gap-2">
+                        <Input
+                          type="text"
+                          placeholder="Buscar local (ex: Torre Eiffel Paris)"
+                          value={itemPlaceQuery}
+                          onChange={(e) => setItemPlaceQuery(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleSearchItemPlace();
+                            }
+                          }}
+                          className="h-9 border-slate-200 rounded-lg text-xs bg-white"
+                        />
+                        <Button
+                          type="button"
+                          onClick={handleSearchItemPlace}
+                          disabled={isSearchingItemPlace || !itemPlaceQuery.trim()}
+                          className="h-9 bg-[#001F5B] hover:bg-[#FF6A00] text-white text-xs cursor-pointer"
+                        >
+                          {isSearchingItemPlace ? 'Buscando...' : 'Buscar'}
+                        </Button>
+                      </div>
+                      {itemPlaceResults.length > 0 && (
+                        <div className="space-y-1 max-h-48 overflow-y-auto">
+                          {itemPlaceResults.map((place) => (
+                            <button
+                              type="button"
+                              key={place.providerPlaceId}
+                              onClick={() => handleSelectItemPlace(place)}
+                              className="w-full text-left p-2 bg-white border border-slate-200 hover:border-[#001F5B] rounded-lg cursor-pointer"
+                            >
+                              <strong className="text-xs text-slate-800 block truncate">{place.name}</strong>
+                              <span className="text-[10px] text-slate-500 block truncate">{place.formattedAddress}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
 
               <div className="space-y-1">
                 <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Local / Endereço</label>
@@ -2585,6 +2772,106 @@ export default function TripDetailPage() {
               </div>
             )}
 
+            {/* Filtrar por */}
+            {alternativesData && (
+              <div className="p-4 border-b border-slate-200/80 bg-white space-y-3 shrink-0">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">Filtrar por</span>
+                  {hasAlternativesFilters && (
+                    <button
+                      type="button"
+                      onClick={handleClearAlternativesFilters}
+                      className="text-[10px] font-bold text-purple-700 hover:underline cursor-pointer"
+                    >
+                      Limpar filtros
+                    </button>
+                  )}
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleChangeAlternativesFilters({ q: alternativesSearch.trim() || undefined });
+                  }}
+                  className="flex gap-2"
+                >
+                  <Input
+                    type="text"
+                    placeholder="Ou busque por atividade"
+                    value={alternativesSearch}
+                    onChange={(e) => setAlternativesSearch(e.target.value)}
+                    className="h-8 border-slate-200 rounded-lg text-xs"
+                  />
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    className="h-8 text-[10px] font-bold cursor-pointer border-slate-200"
+                  >
+                    Buscar
+                  </Button>
+                </form>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <select
+                    value={alternativesFilters.category || ''}
+                    onChange={(e) => handleChangeAlternativesFilters({ category: e.target.value || undefined })}
+                    className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-[11px] text-slate-700 focus:outline-hidden"
+                  >
+                    <option value="">Categoria</option>
+                    {alternativesData.facets.categories.map((f) => (
+                      <option key={f.value} value={f.value}>{f.label} ({f.count})</option>
+                    ))}
+                  </select>
+                  <select
+                    value={alternativesFilters.duration || ''}
+                    onChange={(e) =>
+                      handleChangeAlternativesFilters({
+                        duration: (e.target.value || undefined) as AlternativesDurationBucket | undefined,
+                      })
+                    }
+                    className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-[11px] text-slate-700 focus:outline-hidden"
+                  >
+                    <option value="">Duração</option>
+                    {alternativesData.facets.durations.map((f) => (
+                      <option key={f.value} value={f.value}>{f.label} ({f.count})</option>
+                    ))}
+                  </select>
+                  <select
+                    value={alternativesFilters.location || ''}
+                    onChange={(e) => handleChangeAlternativesFilters({ location: e.target.value || undefined })}
+                    className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-[11px] text-slate-700 focus:outline-hidden"
+                  >
+                    <option value="">Localização</option>
+                    {alternativesData.facets.locations.map((f) => (
+                      <option key={f.value} value={f.value}>{f.label} ({f.count})</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                  {([
+                    ['free', 'Grátis'],
+                    ['paid', 'Pago'],
+                    ['accessible', 'Acessível'],
+                    ['goodForRainyDays', 'Ideal para dias de chuva'],
+                    ['goodForKids', 'Bom para crianças'],
+                  ] as Array<[keyof AlternativesFilters, string]>).map(([key, label]) => (
+                    <label key={key} className="flex items-center gap-1.5 text-[11px] text-slate-600 font-medium cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(alternativesFilters[key])}
+                        onChange={(e) =>
+                          handleChangeAlternativesFilters({ [key]: e.target.checked || undefined } as Partial<AlternativesFilters>)
+                        }
+                        className="rounded border-slate-300 accent-purple-700"
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Alternatives List */}
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
               {isLoadingAlternatives ? (
@@ -2593,23 +2880,33 @@ export default function TripDetailPage() {
                   <div className="h-20 bg-slate-50 rounded-2xl" />
                   <div className="h-20 bg-slate-50 rounded-2xl" />
                 </div>
-              ) : !alternativesData || alternativesData.alternatives.length === 0 ? (
+              ) : !alternativesData || alternativesData.items.length === 0 ? (
                 <div className="text-center py-12 text-slate-400 space-y-2">
                   <Shuffle className="w-8 h-8 mx-auto text-slate-300" />
                   <p className="text-xs font-semibold text-slate-600">Nenhuma alternativa disponível</p>
                   <p className="text-[10px] text-slate-400 max-w-xs mx-auto">
-                    Não encontramos atrações substitutas cadastradas na base ou no Google Places para esta categoria nesta localidade.
+                    {hasAlternativesFilters
+                      ? 'Nenhuma opção corresponde aos filtros selecionados. Ajuste ou limpe os filtros.'
+                      : 'Não encontramos atrações substitutas cadastradas na base ou no Google Places para esta categoria nesta localidade.'}
                   </p>
                 </div>
               ) : (
                 <div className="space-y-3.5">
-                  {alternativesData.alternatives.map((alt, idx) => (
+                  {alternativesData.items.map((alt, idx) => (
                     <div
-                      key={idx}
+                      key={`${alt.providerPlaceId || alt.title}-${idx}`}
                       className="p-4 border border-slate-200 rounded-2xl bg-slate-50/60 hover:bg-white hover:border-purple-300 transition-all duration-150 space-y-2.5 shadow-2xs"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
+                        {alt.imageUrl && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={alt.imageUrl}
+                            alt={alt.title}
+                            className="w-14 h-14 rounded-xl object-cover shrink-0 border border-slate-200"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
                           <strong className="text-xs font-extrabold text-slate-900 block leading-tight">
                             {alt.title}
                           </strong>
@@ -2636,10 +2933,24 @@ export default function TripDetailPage() {
                       )}
 
                       <div className="flex flex-wrap items-center gap-2 text-[10px]">
-                        {alt.rating !== undefined && (
+                        {alt.rating != null && (
                           <span className="font-extrabold text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-100">
-                            ★ {alt.rating}
+                            ★ {alt.rating}{alt.userRatingsTotal ? ` (${alt.userRatingsTotal})` : ''}
                           </span>
+                        )}
+                        {alt.priceLevelDisplay && (
+                          <span className="text-slate-500 font-semibold bg-slate-100 px-1.5 py-0.5 rounded">
+                            {alt.priceLevelDisplay}
+                          </span>
+                        )}
+                        {alt.accessible && (
+                          <span className="text-sky-700 font-semibold bg-sky-50 px-1.5 py-0.5 rounded border border-sky-100">Acessível</span>
+                        )}
+                        {alt.goodForKids && (
+                          <span className="text-pink-700 font-semibold bg-pink-50 px-1.5 py-0.5 rounded border border-pink-100">Crianças</span>
+                        )}
+                        {alt.goodForRainyDays && (
+                          <span className="text-indigo-700 font-semibold bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">Dia de chuva</span>
                         )}
                         {alt.duration && (
                           <span className="text-slate-500 font-medium">
@@ -2720,14 +3031,28 @@ export default function TripDetailPage() {
                       className="p-4 border border-slate-200 rounded-2xl bg-slate-50/60 hover:bg-white hover:border-[#FF6A00]/50 transition-all duration-150 space-y-2.5 shadow-2xs"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
+                        {rec.imageUrl && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={rec.imageUrl}
+                            alt={rec.name}
+                            className="w-14 h-14 rounded-xl object-cover shrink-0 border border-slate-200"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
                           <strong className="text-xs font-extrabold text-slate-900 block leading-tight">
-                            {rec.title}
+                            {rec.name}
                           </strong>
-                          {rec.location && (
+                          {rec.address && (
                             <span className="text-[10px] text-slate-400 flex items-center gap-1 mt-0.5 truncate">
                               <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                              {rec.location}
+                              {rec.address}
+                            </span>
+                          )}
+                          {rec.openingHours && (
+                            <span className="text-[10px] text-slate-400 flex items-center gap-1 mt-0.5 truncate">
+                              <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+                              {rec.openingHours}
                             </span>
                           )}
                         </div>
@@ -2740,26 +3065,23 @@ export default function TripDetailPage() {
                         </span>
                       </div>
 
-                      {rec.description && (
+                      {(rec.cuisineType || rec.recommendedDish) && (
                         <p className="text-[11px] text-slate-500 leading-normal line-clamp-2">
-                          {rec.description}
+                          {[rec.cuisineType, rec.recommendedDish ? `Prato: ${rec.recommendedDish}` : null]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </p>
                       )}
 
                       <div className="flex flex-wrap items-center gap-2 text-[10px]">
-                        {rec.rating !== undefined && (
+                        {rec.rating != null && (
                           <span className="font-extrabold text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-100">
                             ★ {rec.rating} {rec.userRatingsTotal ? `(${rec.userRatingsTotal})` : ''}
                           </span>
                         )}
-                        {rec.priceLevel && (
+                        {rec.priceRange && (
                           <span className="text-slate-500 font-semibold bg-slate-100 px-1.5 py-0.5 rounded">
-                            {rec.priceLevel}
-                          </span>
-                        )}
-                        {rec.cost !== undefined && rec.cost !== null && (
-                          <span className="text-emerald-700 font-bold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100">
-                            {formatPrice(rec.cost, rec.currency || 'EUR')}
+                            {rec.priceRange}
                           </span>
                         )}
                       </div>
@@ -2858,7 +3180,7 @@ export default function TripDetailPage() {
                           )}
                         </div>
 
-                        {selectedItemDetails.verifiedDetails.rating !== undefined && (
+                        {selectedItemDetails.verifiedDetails.rating != null && (
                           <div className="flex items-center gap-2 pt-1">
                             <span className="text-[11px] font-extrabold text-amber-600 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">
                               ★ {selectedItemDetails.verifiedDetails.rating}
@@ -2866,6 +3188,86 @@ export default function TripDetailPage() {
                             <span className="text-[10px] text-slate-400 font-medium">
                               ({selectedItemDetails.verifiedDetails.userRatingsTotal || 0} avaliações reais)
                             </span>
+                          </div>
+                        )}
+
+                        {(selectedItemDetails.verifiedDetails.primaryTypeDisplayName ||
+                          selectedItemDetails.verifiedDetails.priceLevelDisplay) && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1 text-[10px]">
+                            {selectedItemDetails.verifiedDetails.primaryTypeDisplayName && (
+                              <span className="font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
+                                {selectedItemDetails.verifiedDetails.primaryTypeDisplayName}
+                              </span>
+                            )}
+                            {selectedItemDetails.verifiedDetails.priceLevelDisplay && (
+                              <span className="font-semibold text-emerald-700 bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded">
+                                Faixa de preço: {selectedItemDetails.verifiedDetails.priceLevelDisplay}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {selectedItemDetails.verifiedDetails.editorialSummary && (
+                          <p className="text-[11px] text-slate-600 leading-relaxed italic">
+                            {selectedItemDetails.verifiedDetails.editorialSummary}
+                          </p>
+                        )}
+
+                        {(selectedItemDetails.verifiedDetails.openingHoursText ||
+                          (selectedItemDetails.verifiedDetails.weekdayDescriptions?.length ?? 0) > 0) && (
+                          <div className="pt-1 text-[11px] text-slate-600">
+                            <span className="font-bold text-slate-400 uppercase text-[9px] block">Horário de funcionamento:</span>
+                            {selectedItemDetails.verifiedDetails.openingHoursText && (
+                              <span className="font-semibold text-slate-800 block">
+                                {selectedItemDetails.verifiedDetails.openingHoursText}
+                              </span>
+                            )}
+                            {(selectedItemDetails.verifiedDetails.weekdayDescriptions?.length ?? 0) > 0 && (
+                              <ul className="mt-1 space-y-0.5 text-[10px] text-slate-500">
+                                {selectedItemDetails.verifiedDetails.weekdayDescriptions!.map((line) => (
+                                  <li key={line}>{line}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        )}
+
+                        {(selectedItemDetails.verifiedDetails.photos?.filter((ph) => ph.photoUri).length ?? 0) > 0 && (
+                          <div className="pt-1">
+                            <span className="font-bold text-slate-400 uppercase text-[9px] block mb-1">Fotos:</span>
+                            <div className="flex gap-2 overflow-x-auto pb-1">
+                              {selectedItemDetails.verifiedDetails.photos!
+                                .filter((ph) => ph.photoUri)
+                                .map((ph, idx) => (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    key={ph.name || idx}
+                                    src={ph.photoUri}
+                                    alt={`${selectedItemDetails.verifiedDetails?.name || 'Local'} - foto ${idx + 1}`}
+                                    className="h-24 w-32 rounded-lg object-cover shrink-0 border border-slate-200"
+                                  />
+                                ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {(selectedItemDetails.verifiedDetails.reviews?.length ?? 0) > 0 && (
+                          <div className="pt-1 space-y-1.5">
+                            <span className="font-bold text-slate-400 uppercase text-[9px] block">Avaliações recentes:</span>
+                            {selectedItemDetails.verifiedDetails.reviews!.slice(0, 5).map((rv, idx) => (
+                              <div key={`${rv.authorName}-${idx}`} className="p-2 bg-white border border-slate-200 rounded-lg text-[10px] space-y-0.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <strong className="text-slate-700 truncate">{rv.authorName || 'Anônimo'}</strong>
+                                  <span className="text-amber-600 font-bold shrink-0">
+                                    {rv.rating != null ? `★ ${rv.rating}` : ''}
+                                  </span>
+                                </div>
+                                {rv.relativePublishTimeDescription && (
+                                  <span className="text-slate-400 block">{rv.relativePublishTimeDescription}</span>
+                                )}
+                                {rv.text && <p className="text-slate-600 leading-snug line-clamp-4">{rv.text}</p>}
+                              </div>
+                            ))}
                           </div>
                         )}
 
@@ -2949,11 +3351,11 @@ export default function TripDetailPage() {
                         </p>
                       </div>
                     )}
-                    {selectedItemDetails.notes && (
+                    {getDisplayNotes(selectedItemDetails.notes) && (
                       <div>
                         <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Orientações e Notas Práticas</span>
                         <div className="text-xs text-slate-700 leading-relaxed bg-amber-50/70 border border-amber-200/60 p-3 rounded-xl whitespace-pre-line">
-                          {selectedItemDetails.notes}
+                          {getDisplayNotes(selectedItemDetails.notes)}
                         </div>
                       </div>
                     )}

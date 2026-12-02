@@ -376,8 +376,8 @@ export default function TripsAdminPage() {
         >
           <option value="ALL">Todos os Status</option>
           <option value="DRAFT">Rascunho (Draft)</option>
-          <option value="PUBLISHED">Publicada (Published)</option>
-          <option value="ARCHIVED">Arquivada (Archived)</option>
+          <option value="ACTIVE">Ativa (Active)</option>
+          <option value="COMPLETED">Concluída (Completed)</option>
         </select>
 
         <select
@@ -846,8 +846,8 @@ export default function TripsAdminPage() {
                 className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#001F5B] text-slate-800"
               >
                 <option value="DRAFT">DRAFT (Rascunho)</option>
-                <option value="PUBLISHED">PUBLISHED (Publicada)</option>
-                <option value="ARCHIVED">ARCHIVED (Arquivada)</option>
+                <option value="ACTIVE">ACTIVE (Ativa)</option>
+                <option value="COMPLETED">COMPLETED (Concluída)</option>
               </select>
             </div>
 
