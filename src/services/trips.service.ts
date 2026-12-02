@@ -71,6 +71,7 @@ export interface TripParticipant {
   role: 'VIEWER';
   accepted: boolean;
   inviteToken: string;
+  welcomeSeenAt?: string | null;
   invitedById?: string | null;
   invitedBy?: {
     id: string;
@@ -164,7 +165,8 @@ export interface PlaceSearchResult {
   googleMapsUri?: string;
   websiteUri?: string | null;
   types?: string[];
-  priceLevel?: string;
+  priceLevel?: number | string;
+  priceLevelDisplay?: string;
 }
 
 export interface PlaceDetails {
@@ -519,6 +521,11 @@ export async function createItineraryItem(tripDayId: string, payload: {
   externalLink?: string;
   notes?: string;
   order: number;
+  googleMapsLink?: string;
+  latitude?: number;
+  longitude?: number;
+  providerPlaceId?: string;
+  placeProvider?: string;
 }): Promise<ItineraryItem> {
   const response = await api.post(`/admin/trip-days/${tripDayId}/items`, payload);
   return response.data?.data || response.data;
@@ -625,69 +632,172 @@ export async function lockPremium(tripId: string): Promise<Trip> {
   return response.data?.data || response.data;
 }
 
+export type AlternativeSource = 'BASE_TRIP' | 'PLACES';
+
+export type AlternativesDurationBucket = 'UNDER_60' | 'FROM_60_TO_120' | 'OVER_120';
+
 export interface ItemAlternative {
-  id?: string;
-  source: 'BASE_TRIP' | 'GOOGLE_PLACES';
   title: string;
-  description?: string;
-  category?: ItineraryCategory;
-  location?: string;
-  providerPlaceId?: string;
-  latitude?: number;
-  longitude?: number;
-  rating?: number;
+  description?: string | null;
+  category?: ItineraryCategory | string;
+  location?: string | null;
+  providerPlaceId?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
   cost?: number;
   currency?: string;
-  duration?: number;
+  duration?: number | null;
   ticketStatus?: TicketStatus;
-  photoUrl?: string;
+  source: AlternativeSource | string;
+  rating?: number;
+  userRatingsTotal?: number;
+  googleMapsUri?: string;
+  priceLevel?: number | string | null;
+  priceLevelDisplay?: string | null;
+  accessible?: boolean;
+  goodForKids?: boolean;
+  goodForRainyDays?: boolean;
+  imageUrl?: string | null;
+}
+
+export interface AlternativesFacetOption<T extends string = string> {
+  value: T;
+  label: string;
+  count: number;
+}
+
+export interface AlternativesFacets {
+  categories: AlternativesFacetOption[];
+  durations: AlternativesFacetOption<AlternativesDurationBucket>[];
+  locations: AlternativesFacetOption[];
+}
+
+export interface SwapQuota {
+  allowedSwapsCount: number;
+  usedSwapsCount: number;
+  remainingSwaps: number;
 }
 
 export interface AlternativesResponse {
-  itemId: string;
-  quota: {
-    allowedSwapsCount: number;
-    usedSwapsCount: number;
-    remainingSwaps: number;
-  };
-  alternatives: ItemAlternative[];
+  items: ItemAlternative[];
+  facets: AlternativesFacets;
+  quota: SwapQuota;
+}
+
+export interface AlternativesFilters {
+  category?: ItineraryCategory | string;
+  duration?: AlternativesDurationBucket;
+  location?: string;
+  free?: boolean;
+  paid?: boolean;
+  accessible?: boolean;
+  goodForRainyDays?: boolean;
+  goodForKids?: boolean;
+  q?: string;
 }
 
 export interface MealRecommendation {
-  source: 'BASE_TRIP' | 'GOOGLE_PLACES';
-  title: string;
-  description?: string;
-  location?: string;
-  providerPlaceId?: string;
-  latitude?: number;
-  longitude?: number;
-  rating?: number;
-  userRatingsTotal?: number;
-  priceLevel?: string;
-  cost?: number;
-  currency?: string;
-  googleMapsUri?: string;
-  websiteUri?: string;
-  period?: string;
+  source: AlternativeSource | string;
+  name: string;
+  address?: string | null;
+  cuisineType?: string | null;
+  priceRange?: string | null;
+  priceLevel?: number | string | null;
+  recommendedDish?: string | null;
+  providerPlaceId?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  rating?: number | null;
+  userRatingsTotal?: number | null;
+  googleMapsUri?: string | null;
+  imageUrl?: string | null;
+  openingHours?: string | null;
 }
 
 export interface MealRecommendationsResponse {
-  dayId: string;
+  destination?: string;
   period?: string;
   recommendations: MealRecommendation[];
 }
 
+export interface VerifiedPlacePhoto {
+  name?: string;
+  widthPx?: number;
+  heightPx?: number;
+  photoUri?: string;
+  authorAttributions?: Array<{
+    displayName?: string;
+    uri?: string;
+    photoUri?: string;
+  }>;
+}
+
+export interface VerifiedPlaceReview {
+  rating?: number;
+  text?: string;
+  relativePublishTimeDescription?: string;
+  authorName?: string;
+  authorPhotoUri?: string;
+  authorUri?: string;
+  publishTime?: string;
+}
+
+export interface VerifiedDetails {
+  name?: string;
+  formattedAddress?: string;
+  rating?: number;
+  userRatingsTotal?: number;
+  internationalPhoneNumber?: string;
+  websiteUri?: string;
+  googleMapsUri?: string;
+  priceLevel?: number | string;
+  priceLevelDisplay?: string;
+  types?: string[];
+  primaryType?: string;
+  primaryTypeDisplayName?: string;
+  openingHoursText?: string;
+  weekdayDescriptions?: string[];
+  editorialSummary?: string;
+  photos?: VerifiedPlacePhoto[];
+  reviews?: VerifiedPlaceReview[];
+  latitude?: number;
+  longitude?: number;
+}
+
 export interface VerifiedItemDetails extends ItineraryItem {
-  verifiedDetails?: {
-    name?: string;
-    formattedAddress?: string;
-    rating?: number;
-    userRatingsTotal?: number;
-    internationalPhoneNumber?: string;
-    websiteUri?: string;
-    googleMapsUri?: string;
-    types?: string[];
-  } | null;
+  verifiedDetails?: VerifiedDetails | null;
+}
+
+const MEAL_PIN_PREFIX = '2go-meal-pin:';
+
+export interface MealPinMeta {
+  dish?: string | null;
+  rating?: number | null;
+  priceRange?: string | null;
+  mealSlotTitle?: string | null;
+  mealSlotCategory?: string | null;
+}
+
+/**
+ * Core encodes pinned meal metadata into `notes` ("2go-meal-pin:{json}").
+ * Returns null for plain notes.
+ */
+export function parseMealPinNotes(notes?: string | null): MealPinMeta | null {
+  if (!notes || !notes.startsWith(MEAL_PIN_PREFIX)) return null;
+  try {
+    return JSON.parse(notes.slice(MEAL_PIN_PREFIX.length)) as MealPinMeta;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Human-readable notes (strips the meal-pin metadata prefix, keeping the dish)
+ */
+export function getDisplayNotes(notes?: string | null): string {
+  if (!notes) return '';
+  if (!notes.startsWith(MEAL_PIN_PREFIX)) return notes;
+  return parseMealPinNotes(notes)?.dish?.trim() || '';
 }
 
 /**
@@ -731,9 +841,32 @@ export async function deleteTripAccommodation(tripId: string): Promise<{ success
 /**
  * Get item alternatives for substitution with swap quota
  */
-export async function getItemAlternatives(itemId: string): Promise<AlternativesResponse> {
-  const response = await api.get(`/itinerary-items/${itemId}/alternatives`);
-  return response.data?.data || response.data;
+export async function getItemAlternatives(
+  itemId: string,
+  filters: AlternativesFilters = {},
+): Promise<AlternativesResponse> {
+  const params: Record<string, string | boolean> = {};
+  if (filters.category) params.category = filters.category;
+  if (filters.duration) params.duration = filters.duration;
+  if (filters.location?.trim()) params.location = filters.location.trim();
+  if (filters.free) params.free = true;
+  if (filters.paid) params.paid = true;
+  if (filters.accessible) params.accessible = true;
+  if (filters.goodForRainyDays) params.goodForRainyDays = true;
+  if (filters.goodForKids) params.goodForKids = true;
+  if (filters.q?.trim()) params.q = filters.q.trim();
+
+  const response = await api.get(`/itinerary-items/${itemId}/alternatives`, { params });
+  const data = response.data?.data || response.data;
+  return {
+    items: data?.items ?? [],
+    facets: {
+      categories: data?.facets?.categories ?? [],
+      durations: data?.facets?.durations ?? [],
+      locations: data?.facets?.locations ?? [],
+    },
+    quota: data?.quota ?? { allowedSwapsCount: 0, usedSwapsCount: 0, remainingSwaps: 0 },
+  };
 }
 
 /**
@@ -751,7 +884,7 @@ export async function substituteItineraryItem(itemId: string, payload: {
   currency?: string;
   duration?: number;
   ticketStatus?: TicketStatus;
-}): Promise<{ item: ItineraryItem; remainingSwaps: number }> {
+}): Promise<{ item: ItineraryItem; quota: SwapQuota }> {
   const response = await api.post(`/itinerary-items/${itemId}/substitute`, payload);
   return response.data?.data || response.data;
 }
@@ -780,8 +913,19 @@ export async function pinMealToItem(itemId: string, payload: {
   currency?: string;
   notes?: string;
   googleMapsLink?: string;
-}): Promise<ItineraryItem> {
+  imageUrl?: string;
+  priceRange?: string;
+  rating?: number;
+}): Promise<{ message?: string; item: ItineraryItem }> {
   const response = await api.patch(`/itinerary-items/${itemId}/pin-meal`, payload);
+  return response.data?.data || response.data;
+}
+
+/**
+ * Unpin a pinned meal and restore the Café/Almoço/Jantar slot
+ */
+export async function unpinMealFromItem(itemId: string): Promise<{ message?: string; item: ItineraryItem }> {
+  const response = await api.patch(`/itinerary-items/${itemId}/unpin-meal`);
   return response.data?.data || response.data;
 }
 
