@@ -4,8 +4,12 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useUser } from '@/app/(admin)/layout';
 import {
   listUsers,
+  getUserDetails,
   blockUser,
   unblockUser,
+  archiveUser,
+  restoreUser,
+  changeUserPassword,
   revokeUserSessions,
   getUserTrips,
   getUserTravelProfile,
@@ -13,7 +17,7 @@ import {
   createUser,
   User,
   UserTrip,
-  UserTravelProfile
+  UserTravelProfile,
 } from '@/services/users.service';
 
 import {
@@ -42,8 +46,45 @@ import {
   RefreshCw,
   Users,
   Phone,
-  Check
+  Archive,
+  RotateCcw,
+  KeyRound,
 } from 'lucide-react';
+
+function UserAvatar({
+  user,
+  size = 'sm',
+  failed,
+  onError,
+}: {
+  user: Pick<User, 'fullName' | 'email' | 'photoUrl'>;
+  size?: 'sm' | 'md';
+  failed: boolean;
+  onError: () => void;
+}) {
+  const dim = size === 'md' ? 'w-11 h-11 text-sm' : 'w-8 h-8 text-xs';
+  const initial = (user.fullName || user.email || 'U').charAt(0).toUpperCase();
+
+  if (user.photoUrl && !failed) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={user.photoUrl}
+        alt={user.fullName || user.email}
+        onError={onError}
+        className={`${dim} rounded-full object-cover border border-slate-200 shrink-0`}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={`${dim} rounded-full bg-[#001F5B]/10 text-[#001F5B] font-bold flex items-center justify-center shrink-0 border border-[#001F5B]/15`}
+    >
+      {initial}
+    </div>
+  );
+}
 
 export default function UserManagement({ role = 'USER' }: { role?: 'USER' | 'ADMIN' }) {
   const { user: currentUser } = useUser();
@@ -52,15 +93,16 @@ export default function UserManagement({ role = 'USER' }: { role?: 'USER' | 'ADM
   const [page, setPage] = useState(1);
   const [limit] = useState(10);
   const [totalPages, setTotalPages] = useState(1);
-  
+  const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
+
   // Search state
   const [searchInput, setSearchInput] = useState('');
-  
+
   // Loading and error states
   const [isLoading, setIsLoading] = useState(true);
   const [isActionLoading, setIsActionLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  
+
   // Detail sheet state
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [selectedUserTrips, setSelectedUserTrips] = useState<UserTrip[]>([]);
@@ -73,6 +115,11 @@ export default function UserManagement({ role = 'USER' }: { role?: 'USER' | 'ADM
   const [isSavingPhone, setIsSavingPhone] = useState(false);
   const [phoneSaveSuccess, setPhoneSaveSuccess] = useState(false);
 
+  // Change password state
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [isSavingPassword, setIsSavingPassword] = useState(false);
+  const [passwordSaveSuccess, setPasswordSaveSuccess] = useState(false);
+
   // Create user state
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState({
@@ -84,6 +131,10 @@ export default function UserManagement({ role = 'USER' }: { role?: 'USER' | 'ADM
   const [isCreatingUser, setIsCreatingUser] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
+  const markAvatarFailed = (userId: string) => {
+    setFailedAvatars((prev) => (prev[userId] ? prev : { ...prev, [userId]: true }));
+  };
+
   const fetchUsersList = useCallback(async () => {
     setIsLoading(true);
     setError(null);
@@ -92,7 +143,7 @@ export default function UserManagement({ role = 'USER' }: { role?: 'USER' | 'ADM
       setUsers(response.data);
       setTotalUsers(response.meta.total);
       setTotalPages(response.meta.totalPages);
-    } catch (err: any) {
+    } catch (err) {
       console.error('Failed to load users:', err);
       setError('Não foi possível carregar os usuários.');
     } finally {
@@ -108,16 +159,23 @@ export default function UserManagement({ role = 'USER' }: { role?: 'USER' | 'ADM
     setSelectedUser(userToView);
     setPhoneInput(userToView.phone || '');
     setPhoneSaveSuccess(false);
+    setNewPasswordInput('');
+    setPasswordSaveSuccess(false);
     setIsDetailsOpen(true);
     setIsDetailsLoading(true);
     setSelectedUserTrips([]);
     setSelectedUserTravelProfile(null);
 
     try {
-      const [tripsData, profileData] = await Promise.all([
+      const [detailData, tripsData, profileData] = await Promise.all([
+        getUserDetails(userToView.id).catch(() => null),
         getUserTrips(userToView.id).catch(() => []),
-        getUserTravelProfile(userToView.id).catch(() => null)
+        getUserTravelProfile(userToView.id).catch(() => null),
       ]);
+      if (detailData) {
+        setSelectedUser((prev) => (prev ? { ...prev, ...detailData } : detailData));
+        setPhoneInput(detailData.phone || '');
+      }
       setSelectedUserTrips(tripsData);
       setSelectedUserTravelProfile(profileData);
     } catch (err) {
@@ -145,17 +203,36 @@ export default function UserManagement({ role = 'USER' }: { role?: 'USER' | 'ADM
     }
   };
 
+  const handleChangePassword = async () => {
+    if (!selectedUser) return;
+    if (newPasswordInput.trim().length < 6) {
+      alert('A nova senha deve ter pelo menos 6 caracteres.');
+      return;
+    }
+    setIsSavingPassword(true);
+    try {
+      await changeUserPassword(selectedUser.id, newPasswordInput.trim());
+      setNewPasswordInput('');
+      setPasswordSaveSuccess(true);
+      setTimeout(() => setPasswordSaveSuccess(false), 3000);
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Erro ao alterar senha do usuário.');
+    } finally {
+      setIsSavingPassword(false);
+    }
+  };
+
   const handleBlockUser = async (userId: string) => {
     if (!confirm('Deseja realmente bloquear o acesso deste usuário?')) return;
     setIsActionLoading(userId);
     try {
-      await blockUser(userId);
+      const updated = await blockUser(userId);
       await fetchUsersList();
       if (selectedUser?.id === userId) {
-        setSelectedUser((prev) => prev ? { ...prev, blockedAt: new Date().toISOString() } : null);
+        setSelectedUser((prev) => (prev ? { ...prev, blockedAt: updated.blockedAt || new Date().toISOString() } : null));
       }
     } catch (err: any) {
-      alert('Erro ao bloquear usuário.');
+      alert(err.response?.data?.message || 'Erro ao bloquear usuário.');
     } finally {
       setIsActionLoading(null);
     }
@@ -167,10 +244,43 @@ export default function UserManagement({ role = 'USER' }: { role?: 'USER' | 'ADM
       await unblockUser(userId);
       await fetchUsersList();
       if (selectedUser?.id === userId) {
-        setSelectedUser((prev) => prev ? { ...prev, blockedAt: null } : null);
+        setSelectedUser((prev) => (prev ? { ...prev, blockedAt: null } : null));
       }
     } catch (err: any) {
-      alert('Erro ao desbloquear usuário.');
+      alert(err.response?.data?.message || 'Erro ao desbloquear usuário.');
+    } finally {
+      setIsActionLoading(null);
+    }
+  };
+
+  const handleArchiveUser = async (userId: string) => {
+    if (!confirm('Deseja realmente arquivar a conta deste usuário?')) return;
+    setIsActionLoading(userId);
+    try {
+      const updated = await archiveUser(userId);
+      await fetchUsersList();
+      if (selectedUser?.id === userId) {
+        setSelectedUser((prev) =>
+          prev ? { ...prev, archivedAt: updated.archivedAt || new Date().toISOString() } : null,
+        );
+      }
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Erro ao arquivar usuário.');
+    } finally {
+      setIsActionLoading(null);
+    }
+  };
+
+  const handleRestoreUser = async (userId: string) => {
+    setIsActionLoading(userId);
+    try {
+      await restoreUser(userId);
+      await fetchUsersList();
+      if (selectedUser?.id === userId) {
+        setSelectedUser((prev) => (prev ? { ...prev, archivedAt: null } : null));
+      }
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Erro ao restaurar usuário.');
     } finally {
       setIsActionLoading(null);
     }
@@ -183,7 +293,7 @@ export default function UserManagement({ role = 'USER' }: { role?: 'USER' | 'ADM
       await revokeUserSessions(userId);
       alert('Sessões encerradas com sucesso.');
     } catch (err: any) {
-      alert('Erro ao revogar sessões.');
+      alert(err.response?.data?.message || 'Erro ao revogar sessões.');
     } finally {
       setIsActionLoading(null);
     }
@@ -218,14 +328,17 @@ export default function UserManagement({ role = 'USER' }: { role?: 'USER' | 'ADM
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
       <PageHeader
         category={role === 'ADMIN' ? 'CONFIGURAÇÕES' : 'CLIENTES & CRM'}
         title={role === 'ADMIN' ? 'Administradores' : 'Viajantes'}
-        subtitle={role === 'ADMIN' ? 'Equipe com acesso ao painel de gestão e controles de acesso.' : 'Todos os viajantes cadastrados na plataforma, seus perfis e viagens.'}
+        subtitle={
+          role === 'ADMIN'
+            ? 'Equipe com acesso ao painel de gestão e controles de acesso.'
+            : 'Todos os viajantes cadastrados na plataforma, seus perfis e viagens.'
+        }
         breadcrumbs={[
           { label: role === 'ADMIN' ? 'Configurações' : 'Clientes & CRM' },
-          { label: role === 'ADMIN' ? 'Administradores' : 'Viajantes' }
+          { label: role === 'ADMIN' ? 'Administradores' : 'Viajantes' },
         ]}
         actions={
           <div className="flex items-center gap-2">
@@ -255,7 +368,6 @@ export default function UserManagement({ role = 'USER' }: { role?: 'USER' | 'ADM
         }
       />
 
-      {/* Filter Bar */}
       <FilterBar
         searchValue={searchInput}
         onSearchChange={setSearchInput}
@@ -303,68 +415,111 @@ export default function UserManagement({ role = 'USER' }: { role?: 'USER' | 'ADM
                   </td>
                 </tr>
               ) : (
-                users.map((u) => (
-                  <tr key={u.id} className="hover:bg-slate-50/60 transition-colors">
-                    <td className="px-4 py-3 font-semibold text-slate-900">{u.fullName || 'Sem Nome'}</td>
-                    <td className="px-4 py-3 text-slate-600">
-                      <div>{u.email}</div>
-                      {u.phone && (
-                        <div className="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
-                          <Phone className="w-3 h-3 text-emerald-600" />
-                          <span>{u.phone}</span>
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 font-mono">
-                      <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-[#001F5B]/10 text-[#001F5B]">
-                        {u.role || 'USER'}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <StatusBadge status={(u.blockedAt || (u as any).isBlocked) ? 'BLOCKED' : 'ACTIVE'} />
-                    </td>
-                    <td className="px-4 py-3 text-slate-500 text-[11px]">
-                      {new Date(u.createdAt).toLocaleDateString('pt-BR')}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleOpenDetails(u)}
-                          className="text-xs h-7 px-2 border-slate-200 text-slate-700 hover:bg-slate-100"
-                        >
-                          <Eye className="w-3.5 h-3.5 mr-1" />
-                          Ver Perfil
-                        </Button>
+                users.map((u) => {
+                  const isSelf = u.email === currentUser?.email;
+                  const isBlocked = Boolean(u.blockedAt);
+                  const isArchived = Boolean(u.archivedAt);
 
-                        {(u.blockedAt || (u as any).isBlocked) ? (
+                  return (
+                    <tr key={u.id} className="hover:bg-slate-50/60 transition-colors">
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2.5">
+                          <UserAvatar
+                            user={u}
+                            failed={Boolean(failedAvatars[u.id])}
+                            onError={() => markAvatarFailed(u.id)}
+                          />
+                          <span className="font-semibold text-slate-900">{u.fullName || 'Sem Nome'}</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-600">
+                        <div>{u.email}</div>
+                        {u.phone && (
+                          <div className="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
+                            <Phone className="w-3 h-3 text-emerald-600" />
+                            <span>{u.phone}</span>
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 font-mono">
+                        <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-[#001F5B]/10 text-[#001F5B]">
+                          {u.role || 'USER'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {isArchived && <StatusBadge status="ARCHIVED" />}
+                          {isBlocked && <StatusBadge status="BLOCKED" />}
+                          {!isArchived && !isBlocked && <StatusBadge status="ACTIVE" />}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-500 text-[11px]">
+                        {new Date(u.createdAt).toLocaleDateString('pt-BR')}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
                           <Button
                             variant="outline"
                             size="sm"
-                            disabled={isActionLoading === u.id}
-                            onClick={() => handleUnblockUser(u.id)}
-                            className="text-xs h-7 px-2 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                            onClick={() => handleOpenDetails(u)}
+                            className="text-xs h-7 px-2 border-slate-200 text-slate-700 hover:bg-slate-100"
                           >
-                            <UserCheck className="w-3.5 h-3.5 mr-1" />
-                            Desbloquear
+                            <Eye className="w-3.5 h-3.5 mr-1" />
+                            Ver Perfil
                           </Button>
-                        ) : (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={isActionLoading === u.id || u.email === currentUser?.email}
-                            onClick={() => handleBlockUser(u.id)}
-                            className="text-xs h-7 px-2 text-rose-600 hover:bg-rose-50"
-                          >
-                            <UserX className="w-3.5 h-3.5 mr-1" />
-                            Bloquear
-                          </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
+
+                          {isBlocked ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={isActionLoading === u.id}
+                              onClick={() => handleUnblockUser(u.id)}
+                              className="text-xs h-7 px-2 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                            >
+                              <UserCheck className="w-3.5 h-3.5 mr-1" />
+                              Desbloquear
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={isActionLoading === u.id || isSelf}
+                              onClick={() => handleBlockUser(u.id)}
+                              className="text-xs h-7 px-2 text-rose-600 hover:bg-rose-50"
+                            >
+                              <UserX className="w-3.5 h-3.5 mr-1" />
+                              Bloquear
+                            </Button>
+                          )}
+
+                          {isArchived ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={isActionLoading === u.id}
+                              onClick={() => handleRestoreUser(u.id)}
+                              className="text-xs h-7 px-2 border-blue-200 text-blue-700 hover:bg-blue-50"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5 mr-1" />
+                              Restaurar
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={isActionLoading === u.id || isSelf}
+                              onClick={() => handleArchiveUser(u.id)}
+                              className="text-xs h-7 px-2 text-slate-600 hover:bg-slate-100"
+                            >
+                              <Archive className="w-3.5 h-3.5 mr-1" />
+                              Arquivar
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -416,12 +571,28 @@ export default function UserManagement({ role = 'USER' }: { role?: 'USER' | 'ADM
 
           {selectedUser && (
             <div className="space-y-4 pt-2">
-              <div className="p-3 bg-slate-50 rounded-lg border border-slate-200/60 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-900 text-sm">{selectedUser.fullName || 'Sem Nome'}</span>
-                  <StatusBadge status={(selectedUser.blockedAt || (selectedUser as any).isBlocked) ? 'BLOCKED' : 'ACTIVE'} />
+              <div className="p-3 bg-slate-50 rounded-lg border border-slate-200/60 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <UserAvatar
+                      user={selectedUser}
+                      size="md"
+                      failed={Boolean(failedAvatars[selectedUser.id])}
+                      onError={() => markAvatarFailed(selectedUser.id)}
+                    />
+                    <div className="min-w-0">
+                      <span className="font-semibold text-slate-900 text-sm block truncate">
+                        {selectedUser.fullName || 'Sem Nome'}
+                      </span>
+                      <p className="text-slate-500 truncate">{selectedUser.email}</p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1 shrink-0">
+                    {selectedUser.archivedAt && <StatusBadge status="ARCHIVED" />}
+                    {selectedUser.blockedAt && <StatusBadge status="BLOCKED" />}
+                    {!selectedUser.archivedAt && !selectedUser.blockedAt && <StatusBadge status="ACTIVE" />}
+                  </div>
                 </div>
-                <p className="text-slate-500">{selectedUser.email}</p>
 
                 {/* Telefone / WhatsApp */}
                 <div className="pt-2 border-t border-slate-200/60">
@@ -465,21 +636,83 @@ export default function UserManagement({ role = 'USER' }: { role?: 'USER' | 'ADM
                   )}
                 </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-slate-200/60">
+                {/* Alterar Senha */}
+                <div className="pt-2 border-t border-slate-200/60">
+                  <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1 mb-1.5">
+                    <KeyRound className="w-3 h-3 text-[#001F5B]" />
+                    Redefinir Senha
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="password"
+                      placeholder="Nova senha (mín. 6 caracteres)"
+                      value={newPasswordInput}
+                      onChange={(e) => setNewPasswordInput(e.target.value)}
+                      className="flex-1 px-2.5 py-1 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#001F5B] bg-white text-slate-800"
+                    />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={handleChangePassword}
+                      disabled={isSavingPassword || newPasswordInput.trim().length < 6}
+                      className="h-7 px-2.5 text-xs border-slate-200 text-slate-700 hover:bg-slate-100"
+                    >
+                      {isSavingPassword ? 'Alterando...' : 'Alterar'}
+                    </Button>
+                  </div>
+                  {passwordSaveSuccess && (
+                    <span className="text-[10px] text-emerald-600 font-semibold block mt-1">
+                      ✓ Senha redefinida com sucesso!
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/60">
                   <span className="text-[10px] font-mono text-slate-400">ID: {selectedUser.id}</span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => handleRevokeSessions(selectedUser.id)}
-                    className="text-[11px] h-7 text-rose-600 border-rose-200 hover:bg-rose-50"
-                  >
-                    <LogOut className="w-3 h-3 mr-1" />
-                    Encerrar Sessões
-                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    {selectedUser.archivedAt ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={isActionLoading === selectedUser.id}
+                        onClick={() => handleRestoreUser(selectedUser.id)}
+                        className="text-[11px] h-7 text-blue-700 border-blue-200 hover:bg-blue-50"
+                      >
+                        <RotateCcw className="w-3 h-3 mr-1" />
+                        Restaurar
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={isActionLoading === selectedUser.id || selectedUser.email === currentUser?.email}
+                        onClick={() => handleArchiveUser(selectedUser.id)}
+                        className="text-[11px] h-7 text-slate-700 border-slate-200 hover:bg-slate-100"
+                      >
+                        <Archive className="w-3 h-3 mr-1" />
+                        Arquivar
+                      </Button>
+                    )}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={isActionLoading === selectedUser.id}
+                      onClick={() => handleRevokeSessions(selectedUser.id)}
+                      className="text-[11px] h-7 text-rose-600 border-rose-200 hover:bg-rose-50"
+                    >
+                      <LogOut className="w-3 h-3 mr-1" />
+                      Encerrar Sessões
+                    </Button>
+                  </div>
                 </div>
               </div>
 
-              {selectedUser.role === 'ADMIN' ? (
+              {isDetailsLoading ? (
+                <div className="py-6 text-center text-slate-400">
+                  <RefreshCw className="w-4 h-4 animate-spin mx-auto mb-1.5 text-[#001F5B]" />
+                  Carregando dados detalhados...
+                </div>
+              ) : selectedUser.role === 'ADMIN' ? (
                 <div className="p-4 bg-slate-50 rounded-lg border border-slate-200/60 text-slate-600 space-y-1.5">
                   <p className="font-semibold text-slate-900">Acesso Administrativo</p>
                   <p className="text-xs text-slate-500">

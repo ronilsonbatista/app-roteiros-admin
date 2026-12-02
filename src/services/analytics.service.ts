@@ -126,19 +126,68 @@ export async function getSystemHealth(): Promise<SystemHealth> {
 }
 
 export interface FunnelStage {
+  id?: string;
   stage: string;
+  name?: string;
   count: number;
   conversionFromPrevious: number;
   conversionFromFirst: number;
+  conversionFromTop?: number;
+  dropoff?: number;
 }
 
 export interface FunnelStats {
-  period: { startDate?: string; endDate?: string };
+  period: { startDate?: string | null; endDate?: string | null };
   funnel: FunnelStage[];
+  stages: FunnelStage[];
   summary: {
     totalVisitors: number;
     totalPaidCustomers: number;
     overallConversionRate: number;
+  };
+}
+
+function normalizeFunnelResponse(raw: any): FunnelStats {
+  const rawStages: any[] = Array.isArray(raw?.stages)
+    ? raw.stages
+    : Array.isArray(raw?.funnel)
+      ? raw.funnel
+      : [];
+
+  const normalizedStages: FunnelStage[] = rawStages.map((s) => ({
+    id: s.id,
+    stage: s.name || s.stage || s.id || '',
+    name: s.name || s.stage || s.id || '',
+    count: Number(s.count || 0),
+    conversionFromPrevious: Number(s.conversionFromPrevious ?? 0),
+    conversionFromFirst: Number(s.conversionFromTop ?? s.conversionFromFirst ?? 0),
+    conversionFromTop: Number(s.conversionFromTop ?? s.conversionFromFirst ?? 0),
+    dropoff: s.dropoff !== undefined ? Number(s.dropoff) : undefined,
+  }));
+
+  const firstCount = normalizedStages[0]?.count ?? 0;
+  const lastStage = normalizedStages[normalizedStages.length - 1];
+  const lastCount = lastStage?.count ?? 0;
+  const computedRate =
+    firstCount > 0 ? Number(((lastCount / firstCount) * 100).toFixed(1)) : 0;
+
+  const summary = raw?.summary
+    ? {
+        totalVisitors: Number(raw.summary.totalVisitors ?? firstCount),
+        totalPaidCustomers: Number(raw.summary.totalPaidCustomers ?? lastCount),
+        overallConversionRate: Number(raw.summary.overallConversionRate ?? computedRate),
+      }
+    : {
+        totalVisitors: firstCount,
+        totalPaidCustomers: lastCount,
+        overallConversionRate: computedRate,
+      };
+
+  return {
+    period: raw?.period || { startDate: null, endDate: null },
+    funnel: normalizedStages,
+    stages: normalizedStages,
+    summary,
   };
 }
 
@@ -148,10 +197,10 @@ export async function getFunnel(startDate?: string, endDate?: string): Promise<F
   if (endDate) params.endDate = endDate;
   try {
     const response = await api.get('/admin/dashboard/funnel', { params });
-    return response.data?.data || response.data;
+    return normalizeFunnelResponse(response.data?.data || response.data);
   } catch {
     const response = await api.get('/admin/analytics/funnel', { params });
-    return response.data?.data || response.data;
+    return normalizeFunnelResponse(response.data?.data || response.data);
   }
 }
 

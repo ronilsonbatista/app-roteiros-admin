@@ -49,6 +49,79 @@ export interface TimelineEvent {
   metadata?: Record<string, any>;
 }
 
+export type GuestJourneyStatus =
+  | 'COLLECTING'
+  | 'READY_TO_GENERATE'
+  | 'GENERATING'
+  | 'PREVIEW_READY'
+  | 'AUTH_REQUIRED'
+  | 'CLAIMED'
+  | 'CHECKOUT_PENDING'
+  | 'PAID'
+  | 'EXPIRED'
+  | 'FAILED';
+
+export interface JourneyDestinationEntry {
+  name?: string;
+  city?: string;
+  country?: string;
+  destination?: string;
+  arrivalDate?: string;
+  departureDate?: string;
+}
+
+export function formatJourneyDestinations(destinations: unknown): string {
+  if (!destinations) return '';
+  if (typeof destinations === 'string') return destinations.trim();
+  if (Array.isArray(destinations)) {
+    const labels = destinations
+      .map((item) => {
+        if (typeof item === 'string') return item.trim();
+        if (item && typeof item === 'object') {
+          const entry = item as JourneyDestinationEntry;
+          return (entry.name || entry.city || entry.destination || '').trim();
+        }
+        return '';
+      })
+      .filter(Boolean);
+    return labels.join(' → ');
+  }
+  if (typeof destinations === 'object') {
+    const entry = destinations as JourneyDestinationEntry;
+    return (entry.name || entry.city || entry.destination || '').trim();
+  }
+  return '';
+}
+
+export interface CustomerTravelProfile {
+  id: string;
+  userId: string;
+  bio?: string | null;
+  preferredStyles?: string[];
+  budgetLevel?: string | null;
+  favoriteCountries?: string[];
+  favoriteCities?: string[];
+  preferredLanguages?: string[];
+  foodPreferences?: string[];
+  accessibilityNeeds?: string[];
+  travelInterests?: string[];
+  travelCompanions?: string[];
+  avoidedDestinations?: string[];
+  preferredClimate?: string[];
+  bucketListDestinations?: string[];
+  prefersNightlife?: boolean;
+  prefersNature?: boolean;
+  prefersGastronomy?: boolean;
+  prefersMuseums?: boolean;
+  prefersShopping?: boolean;
+  prefersRelaxing?: boolean;
+  averageTripDuration?: number | null;
+  passportCountry?: string | null;
+  instagramHandle?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface Customer360Data {
   customer: {
     id: string;
@@ -56,78 +129,106 @@ export interface Customer360Data {
     email: string;
     phone: string | null;
     role: string;
-    origin: string;
+    photoUrl?: string | null;
+    origin: string | null;
     marketingConsent: boolean;
     marketingConsentAt: string | null;
     unsubscribedAt: string | null;
+    emailConfirmed?: boolean;
+    blockedAt?: string | null;
     createdAt: string;
-    updatedAt: string;
+    updatedAt?: string;
     lastActiveAt: string | null;
-    travelProfile: any;
+    travelProfile?: CustomerTravelProfile | null;
   };
+  travelProfile?: CustomerTravelProfile | null;
   metrics: {
     stage: 'CUSTOMER_PAID' | 'CUSTOMER_UNPAID';
     totalSpent: number;
     purchasesCount: number;
     tripsCount: number;
     guestJourneysCount: number;
-    campaignsReceivedCount: number;
+    campaignsReceivedCount?: number;
+    totalAIRequests?: number;
   };
   timeline: TimelineEvent[];
   trips: Array<{
     id: string;
     title: string;
     destination: string;
-    startDate: string;
-    endDate: string;
+    coverImage?: string | null;
+    startDate: string | null;
+    endDate: string | null;
     status: string;
-    premiumUnlocked: boolean;
+    dayCount?: number;
+    daysCount?: number;
+    itemCount?: number;
+    premiumUnlocked?: boolean;
+    premiumUnlockedAt?: string | null;
     createdAt: string;
   }>;
   purchases: Array<{
     id: string;
-    productType: string;
+    productName?: string | null;
+    productType: string | null;
+    amount?: number;
+    discountAmount?: number;
     finalAmount: number;
+    currency?: string;
     status: string;
+    provider?: string | null;
     paymentMethod: string | null;
+    providerPaymentId?: string | null;
+    couponCode?: string | null;
     createdAt: string;
     paidAt: string | null;
   }>;
   guestJourneys: Array<{
     id: string;
-    fingerprint: string | null;
-    ipAddress: string | null;
-    origin: string;
-    destination: string | null;
-    status: string;
+    status: GuestJourneyStatus | string;
+    currentStep?: number;
+    destinations?: unknown;
+    destination?: string | null;
+    origin?: string | null;
+    travelStyle?: string | null;
+    budgetLevel?: string | null;
     createdAt: string;
   }>;
   campaignsReceived: Array<{
     id: string;
     campaignId: string;
-    campaignTitle: string;
+    campaignTitle?: string;
+    campaign?: {
+      id: string;
+      name: string;
+      subject: string;
+    };
     status: string;
     sentAt: string | null;
-    deliveredAt: string | null;
-    openedAt: string | null;
-    clickedAt: string | null;
+    deliveredAt?: string | null;
+    openedAt?: string | null;
+    clickedAt?: string | null;
+    createdAt?: string;
   }>;
 }
 
 export interface LeadItem {
   id: string;
-  fingerprint: string | null;
-  ipAddress: string | null;
-  email: string | null;
-  origin: string;
-  marketingConsent: boolean;
-  status: string;
-  destination: string | null;
+  status: GuestJourneyStatus | string;
+  currentStep?: number;
+  destinations?: unknown;
+  destination?: string | null;
+  travelers?: { adults?: number; children?: number; elders?: number } | null;
+  travelStyle?: string | null;
+  budgetLevel?: string | null;
+  hasGeneratedItinerary?: boolean;
+  claimedUser?: { id: string; fullName: string; email: string } | null;
+  generationErrorCode?: string | null;
+  email?: string | null;
+  origin?: string | null;
   createdAt: string;
-  lastActiveAt: string;
-  claimedAt: string | null;
-  user: { id: string; fullName: string; email: string } | null;
-  trip: { id: string; destination: string; status: string } | null;
+  lastActiveAt?: string | null;
+  expiresAt?: string | null;
 }
 
 export interface LeadsListResponse {
@@ -159,8 +260,8 @@ export async function listLeads(params: {
   page?: number;
   limit?: number;
   search?: string;
-  status?: string;
-  claimed?: boolean;
+  status?: GuestJourneyStatus | string;
+  destination?: string;
 } = {}): Promise<LeadsListResponse> {
   const response = await api.get('/admin/leads', { params });
   return response.data?.data || response.data;

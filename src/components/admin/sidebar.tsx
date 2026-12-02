@@ -22,7 +22,7 @@ import {
   ServerCog,
   UserCheck,
   LogOut,
-  ChevronRight,
+  Cpu,
   Receipt
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -103,6 +103,7 @@ export default function Sidebar({ className, onItemClick }: SidebarProps) {
       items: [
         { name: 'IA & Diretrizes', href: '/intelligence', icon: Sparkles, exact: true },
         { name: 'Playground IA', href: '/intelligence/playground', icon: FlaskConical },
+        { name: 'Logs de IA', href: '/ai', icon: Cpu },
       ],
     },
     {

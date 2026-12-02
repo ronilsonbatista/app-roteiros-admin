@@ -2,44 +2,36 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { 
-  Megaphone, 
-  Plus, 
-  Send, 
-  Play, 
-  Calendar, 
-  Mail, 
-  ShieldAlert, 
-  ShieldCheck, 
-  CheckCircle2, 
-  XCircle, 
-  Clock, 
-  RefreshCw, 
-  AlertTriangle,
-  Eye,
-  Trash2,
-  Edit,
-  Layers,
-  FileText
+import {
+  Megaphone,
+  Plus,
+  Send,
+  Play,
+  Mail,
+  ShieldAlert,
+  RefreshCw,
+  XCircle,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/admin/page-header';
 import { FilterBar } from '@/components/admin/filter-bar';
 import { StatusBadge } from '@/components/admin/status-badge';
 import { EmptyState } from '@/components/admin/empty-state';
-import { 
-  listCampaigns, 
-  createCampaign, 
-  dryRunCampaign, 
-  sendTestEmail, 
-  scheduleOrSendCampaign, 
-  cancelCampaign, 
-  Campaign, 
-  listSegments, 
-  listTemplates, 
-  Segment, 
-  EmailTemplate 
+import {
+  listCampaigns,
+  createCampaign,
+  dryRunCampaign,
+  sendTestEmail,
+  scheduleOrSendCampaign,
+  cancelCampaign,
+  Campaign,
+  CampaignDryRunResult,
+  listSegments,
+  listTemplates,
+  Segment,
+  EmailTemplate,
 } from '@/services/marketing.service';
 
 export default function MarketingCampaignsPage() {
@@ -51,18 +43,16 @@ export default function MarketingCampaignsPage() {
 
   // New Campaign Modal State
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [newTitle, setNewTitle] = useState('');
+  const [newName, setNewName] = useState('');
   const [newSubject, setNewSubject] = useState('');
   const [newPreheader, setNewPreheader] = useState('');
   const [newContent, setNewContent] = useState('');
-  const [newCtaText, setNewCtaText] = useState('Ver Meu Roteiro');
-  const [newCtaUrl, setNewCtaUrl] = useState('https://2goroteiros.com/roteiros');
   const [newSegmentId, setNewSegmentId] = useState('');
   const [newTemplateId, setNewTemplateId] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Dry Run Modal State
-  const [dryRunResult, setDryRunResult] = useState<any>(null);
+  const [dryRunResult, setDryRunResult] = useState<CampaignDryRunResult | null>(null);
   const [isDryRunning, setIsDryRunning] = useState(false);
 
   // Send Test Modal State
@@ -74,11 +64,16 @@ export default function MarketingCampaignsPage() {
     setIsLoading(true);
     try {
       const [cRes, sRes, tRes] = await Promise.all([
-        listCampaigns(filterStatus || undefined),
+        listCampaigns({ page: 1, limit: 50 }),
         listSegments(),
         listTemplates(),
       ]);
-      setCampaigns(cRes);
+      const allCampaigns = cRes.data || [];
+      setCampaigns(
+        filterStatus
+          ? allCampaigns.filter((c) => c.status === filterStatus)
+          : allCampaigns,
+      );
       setSegments(sRes);
       setTemplates(tRes);
     } catch (err) {
@@ -92,31 +87,41 @@ export default function MarketingCampaignsPage() {
     fetchCampaigns();
   }, [fetchCampaigns]);
 
+  const handleSelectTemplate = (templateId: string) => {
+    setNewTemplateId(templateId);
+    const tpl = templates.find((t) => t.id === templateId);
+    if (tpl) {
+      if (!newSubject) setNewSubject(tpl.subject);
+      if (!newPreheader && tpl.preheader) setNewPreheader(tpl.preheader);
+      if (!newContent) setNewContent(tpl.content);
+    }
+  };
+
   const handleCreateCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTitle.trim() || !newSubject.trim() || !newContent.trim()) {
-      alert('Por favor, preencha Título, Assunto e Conteúdo da campanha.');
+    if (!newName.trim() || !newSubject.trim() || !newContent.trim()) {
+      alert('Por favor, preencha Nome, Assunto e Conteúdo da campanha.');
       return;
     }
 
     setIsSubmitting(true);
     try {
       await createCampaign({
-        title: newTitle.trim(),
+        name: newName.trim(),
         subject: newSubject.trim(),
         preheader: newPreheader.trim() || undefined,
         content: newContent.trim(),
-        ctaText: newCtaText.trim() || undefined,
-        ctaUrl: newCtaUrl.trim() || undefined,
         segmentId: newSegmentId || undefined,
         templateId: newTemplateId || undefined,
       });
 
       setIsCreateModalOpen(false);
-      setNewTitle('');
+      setNewName('');
       setNewSubject('');
       setNewPreheader('');
       setNewContent('');
+      setNewSegmentId('');
+      setNewTemplateId('');
       await fetchCampaigns();
     } catch (err: any) {
       console.error('Failed to create campaign', err);
@@ -132,7 +137,7 @@ export default function MarketingCampaignsPage() {
     try {
       const res = await dryRunCampaign(id);
       setDryRunResult(res);
-    } catch (err: any) {
+    } catch (err) {
       console.error('Dry run failed', err);
       alert('Erro ao executar simulação de audiência.');
     } finally {
@@ -174,7 +179,7 @@ export default function MarketingCampaignsPage() {
     try {
       await cancelCampaign(id);
       await fetchCampaigns();
-    } catch (err: any) {
+    } catch (err) {
       console.error('Cancel campaign failed', err);
       alert('Erro ao cancelar campanha.');
     }
@@ -182,14 +187,13 @@ export default function MarketingCampaignsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
       <PageHeader
         category="MARKETING & REMARKETING"
         title="Campanhas de E-mail & Engajamento"
         subtitle="Ferramenta de Growth: crie campanhas, teste templates, simule audiência (Dry-Run) e acompanhe disparos"
         breadcrumbs={[
           { label: 'Marketing', href: '/marketing' },
-          { label: 'Campanhas' }
+          { label: 'Campanhas' },
         ]}
         actions={
           <div className="flex items-center gap-2">
@@ -257,9 +261,11 @@ export default function MarketingCampaignsPage() {
           <option value="">Todos os Status de Campanha</option>
           <option value="DRAFT">DRAFT (Rascunho)</option>
           <option value="SCHEDULED">SCHEDULED (Agendado)</option>
-          <option value="SENDING">SENDING (Em Envio)</option>
+          <option value="PROCESSING">PROCESSING (Em Processamento)</option>
           <option value="SENT">SENT (Enviado)</option>
+          <option value="PARTIALLY_SENT">PARTIALLY_SENT (Envio Parcial)</option>
           <option value="FAILED">FAILED (Falhou)</option>
+          <option value="CANCELLED">CANCELLED (Cancelado)</option>
         </select>
       </FilterBar>
 
@@ -269,11 +275,11 @@ export default function MarketingCampaignsPage() {
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50/70 border-b border-slate-200 text-slate-600 font-semibold uppercase text-[10px] tracking-wider font-mono">
               <tr>
-                <th className="px-4 py-3">Título / Assunto</th>
+                <th className="px-4 py-3">Nome / Assunto</th>
                 <th className="px-4 py-3">Segmento Alvo</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3 text-center">Audiência (Alvo)</th>
-                <th className="px-4 py-3 text-center">Entregues</th>
+                <th className="px-4 py-3 text-center">Enviados</th>
                 <th className="px-4 py-3">Criada em</th>
                 <th className="px-4 py-3 text-right">Ações de Operação</th>
               </tr>
@@ -300,40 +306,33 @@ export default function MarketingCampaignsPage() {
               ) : (
                 campaigns.map((c) => (
                   <tr key={c.id} className="hover:bg-slate-50/60 transition-colors">
-                    {/* Title & Subject */}
                     <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-900">{c.title}</div>
+                      <div className="font-semibold text-slate-900">{c.name}</div>
                       <div className="text-[11px] text-slate-500 italic">&quot;{c.subject}&quot;</div>
                     </td>
 
-                    {/* Segment */}
                     <td className="px-4 py-3">
                       <span className="inline-block px-2 py-0.5 rounded text-[10px] font-mono bg-slate-100 text-slate-700 border border-slate-200">
                         {c.segment?.name || 'Toda a Base LGPD'}
                       </span>
                     </td>
 
-                    {/* Status */}
                     <td className="px-4 py-3">
                       <StatusBadge status={c.status} />
                     </td>
 
-                    {/* Audience Count */}
                     <td className="px-4 py-3 text-center font-bold text-slate-900 font-sans">
-                      {c.targetCount || 0}
+                      {c.totalAudience || 0}
                     </td>
 
-                    {/* Sent Count */}
                     <td className="px-4 py-3 text-center font-bold text-emerald-700 font-sans">
                       {c.sentCount || 0}
                     </td>
 
-                    {/* Date */}
                     <td className="px-4 py-3 text-slate-500 text-[11px]">
                       {new Date(c.createdAt).toLocaleDateString('pt-BR')}
                     </td>
 
-                    {/* Actions */}
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <Button
@@ -369,6 +368,18 @@ export default function MarketingCampaignsPage() {
                             Disparar
                           </Button>
                         )}
+
+                        {c.status === 'SCHEDULED' && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleCancelCampaign(c.id)}
+                            className="text-xs h-7 px-2 text-rose-600 hover:bg-rose-50"
+                          >
+                            <XCircle className="w-3.5 h-3.5 mr-1" />
+                            Cancelar
+                          </Button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -378,6 +389,112 @@ export default function MarketingCampaignsPage() {
           </table>
         </div>
       </Card>
+
+      {/* Modal: Create Campaign */}
+      {isCreateModalOpen && (
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <form
+            onSubmit={handleCreateCampaign}
+            className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-xl w-full p-6 space-y-4 animate-fade-in text-xs max-h-[90vh] overflow-y-auto"
+          >
+            <div className="border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900">Nova Campanha de E-mail</h3>
+              <p className="text-xs text-slate-500">
+                Use variáveis como <code className="font-mono">{'{{name}}'}</code>, <code className="font-mono">{'{{destination}}'}</code> e <code className="font-mono">{'{{ctaUrl}}'}</code>.
+              </p>
+            </div>
+
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700">Nome da Campanha *</label>
+              <Input
+                type="text"
+                placeholder="Ex: Remarketing Destinos Europa"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                required
+                className="text-xs h-9 bg-slate-50"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="font-semibold text-slate-700">Segmento Alvo</label>
+                <select
+                  value={newSegmentId}
+                  onChange={(e) => setNewSegmentId(e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg"
+                >
+                  <option value="">Toda a base LGPD (opt-in)</option>
+                  {segments.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.cachedCount})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-slate-700">Template Base (Opcional)</label>
+                <select
+                  value={newTemplateId}
+                  onChange={(e) => handleSelectTemplate(e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg"
+                >
+                  <option value="">Sem template</option>
+                  {templates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700">Assunto do E-mail *</label>
+              <Input
+                type="text"
+                placeholder="Ex: Olá {{name}}, seu roteiro para {{destination}} espera por você"
+                value={newSubject}
+                onChange={(e) => setNewSubject(e.target.value)}
+                required
+                className="text-xs h-9 bg-slate-50"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700">Preheader (Opcional)</label>
+              <Input
+                type="text"
+                placeholder="Texto complementar de pré-visualização na caixa de entrada"
+                value={newPreheader}
+                onChange={(e) => setNewPreheader(e.target.value)}
+                className="text-xs h-9 bg-slate-50"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700">Conteúdo HTML *</label>
+              <textarea
+                rows={7}
+                placeholder="Escreva o HTML da campanha..."
+                value={newContent}
+                onChange={(e) => setNewContent(e.target.value)}
+                required
+                className="w-full p-2.5 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <Button type="button" variant="outline" onClick={() => setIsCreateModalOpen(false)} className="text-xs h-8">
+                Cancelar
+              </Button>
+              <Button type="submit" disabled={isSubmitting} className="bg-[#001F5B] text-white text-xs h-8 px-4 font-semibold">
+                {isSubmitting ? 'Criando...' : 'Criar Campanha'}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Modal: Dry Run Result */}
       {dryRunResult && (
@@ -395,16 +512,27 @@ export default function MarketingCampaignsPage() {
 
             <div className="space-y-3 text-xs">
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-200/60 space-y-1">
-                <p className="font-semibold text-slate-800">Total de Destinatários Elegíveis: <span className="text-lg font-bold text-[#001F5B]">{dryRunResult.eligibleUsersCount}</span></p>
-                <p className="text-slate-500">Regra LGPD: Apenas usuários com consentimento ativo de marketing são computados.</p>
+                <p className="font-semibold text-slate-800">
+                  Total de Destinatários Elegíveis:{' '}
+                  <span className="text-lg font-bold text-[#001F5B]">{dryRunResult.audience?.totalEligible ?? 0}</span>
+                </p>
+                <p className="text-slate-600">
+                  Suprimidos sem consentimento LGPD:{' '}
+                  <b>{dryRunResult.audience?.totalSuppressedNoConsent ?? 0}</b>
+                </p>
+                <p className="text-slate-500">
+                  Regra LGPD: Apenas usuários com consentimento ativo de marketing são computados.
+                </p>
               </div>
 
-              {dryRunResult.sampleUsers && dryRunResult.sampleUsers.length > 0 && (
+              {dryRunResult.audience?.samples && dryRunResult.audience.samples.length > 0 && (
                 <div>
                   <span className="font-bold text-slate-700 block mb-1">Amostra de E-mails Selecionados:</span>
                   <div className="max-h-40 overflow-y-auto p-2 bg-slate-900 text-slate-100 rounded-lg font-mono text-[11px] space-y-1">
-                    {dryRunResult.sampleUsers.map((u: any, idx: number) => (
-                      <div key={idx} className="truncate">{u.email} ({u.fullName})</div>
+                    {dryRunResult.audience.samples.map((u, idx) => (
+                      <div key={u.id || idx} className="truncate">
+                        {u.email} ({u.fullName})
+                      </div>
                     ))}
                   </div>
                 </div>

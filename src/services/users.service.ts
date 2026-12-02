@@ -5,9 +5,11 @@ export interface User {
   email: string;
   fullName: string;
   phone?: string | null;
+  photoUrl?: string | null;
   role: string;
   emailConfirmed: boolean;
   blockedAt: string | null;
+  archivedAt?: string | null;
   createdAt: string;
   _count?: {
     trips: number;
@@ -154,6 +156,30 @@ export async function updateUser(
   data: { fullName?: string; email?: string; phone?: string; role?: string }
 ): Promise<User> {
   const response = await api.patch(`/admin/users/${id}`, data);
+  return response.data?.data || response.data;
+}
+
+/**
+ * Archive a user account
+ */
+export async function archiveUser(id: string): Promise<{ id: string; email: string; archivedAt: string }> {
+  const response = await api.patch(`/admin/users/${id}/archive`);
+  return response.data?.data || response.data;
+}
+
+/**
+ * Restore an archived user account
+ */
+export async function restoreUser(id: string): Promise<{ id: string; email: string; archivedAt: null }> {
+  const response = await api.patch(`/admin/users/${id}/restore`);
+  return response.data?.data || response.data;
+}
+
+/**
+ * Change a user's password (Admin)
+ */
+export async function changeUserPassword(id: string, password: string): Promise<{ message: string }> {
+  const response = await api.patch(`/admin/users/${id}/change-password`, { password });
   return response.data?.data || response.data;
 }
 

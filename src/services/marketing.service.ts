@@ -4,63 +4,95 @@ export interface Segment {
   id: string;
   name: string;
   description: string | null;
-  filterCriteria: Record<string, any>;
-  isActive: boolean;
+  criteria: Record<string, any>;
+  cachedCount: number;
+  _count?: { campaigns: number };
   createdAt: string;
   updatedAt: string;
 }
 
 export interface AudiencePreviewResult {
-  totalAudience: number;
-  excludedNoConsent: number;
-  deliverableAudience: number;
+  totalMatching: number;
+  eligibleCount: number;
+  suppressedCount: number;
   sampleRecipients: Array<{
     id: string;
     email: string;
     fullName: string;
-    stage?: string;
   }>;
 }
 
 export interface EmailTemplate {
   id: string;
-  title: string;
+  name: string;
   category: string;
   subject: string;
   preheader: string | null;
-  htmlContent: string;
-  plainText: string | null;
+  content: string;
   variables: string[];
-  isActive: boolean;
+  active: boolean;
   createdAt: string;
   updatedAt: string;
 }
 
+export type CampaignStatus =
+  | 'DRAFT'
+  | 'SCHEDULED'
+  | 'PROCESSING'
+  | 'SENT'
+  | 'PARTIALLY_SENT'
+  | 'FAILED'
+  | 'CANCELLED';
+
 export interface Campaign {
   id: string;
-  title: string;
+  name: string;
   subject: string;
   preheader: string | null;
   content: string;
-  ctaText: string | null;
-  ctaUrl: string | null;
-  status: 'DRAFT' | 'SCHEDULED' | 'PROCESSING' | 'SENT' | 'PARTIALLY_SENT' | 'FAILED' | 'CANCELLED';
+  status: CampaignStatus;
   segmentId: string | null;
   templateId: string | null;
-  targetCount: number;
+  totalAudience: number;
   sentCount: number;
-  deliveredCount: number;
-  openedCount: number;
-  clickedCount: number;
-  bouncedCount: number;
   failedCount: number;
+  openCount: number;
+  clickCount: number;
   scheduledAt: string | null;
   sentAt: string | null;
-  completedAt: string | null;
-  segment?: Segment | null;
-  template?: EmailTemplate | null;
+  segment?: { id: string; name: string } | null;
+  template?: { id: string; name: string; category: string } | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CampaignListResponse {
+  data: Campaign[];
+  meta: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+}
+
+export interface CampaignDryRunResult {
+  campaign: {
+    id: string;
+    name: string;
+    status: string;
+  };
+  audience: {
+    totalEligible: number;
+    totalSuppressedNoConsent: number;
+    sampleCount: number;
+    samples: Array<{ id: string; email: string; fullName: string }>;
+  };
+  preview: {
+    renderedSubject: string;
+    renderedContent: string;
+  };
+  canSendReal: boolean;
 }
 
 // ==========================================
@@ -69,13 +101,14 @@ export interface Campaign {
 
 export async function listSegments(): Promise<Segment[]> {
   const res = await api.get('/admin/marketing/segments');
-  return res.data?.data || res.data;
+  const payload = res.data?.data || res.data;
+  return Array.isArray(payload) ? payload : [];
 }
 
 export async function createSegment(data: {
   name: string;
   description?: string;
-  filterCriteria: Record<string, any>;
+  criteria: Record<string, any>;
 }): Promise<Segment> {
   const res = await api.post('/admin/marketing/segments', data);
   return res.data?.data || res.data;
@@ -83,9 +116,9 @@ export async function createSegment(data: {
 
 export async function updateSegment(
   id: string,
-  data: { name?: string; description?: string; filterCriteria?: Record<string, any>; isActive?: boolean },
+  data: { name?: string; description?: string; criteria?: Record<string, any> },
 ): Promise<Segment> {
-  const res = await api.put(`/admin/marketing/segments/${id}`, data);
+  const res = await api.patch(`/admin/marketing/segments/${id}`, data);
   return res.data?.data || res.data;
 }
 
@@ -93,8 +126,8 @@ export async function deleteSegment(id: string): Promise<void> {
   await api.delete(`/admin/marketing/segments/${id}`);
 }
 
-export async function previewAudience(filterCriteria: Record<string, any>): Promise<AudiencePreviewResult> {
-  const res = await api.post('/admin/marketing/segments/preview-audience', { filterCriteria });
+export async function previewAudience(criteria: Record<string, any>): Promise<AudiencePreviewResult> {
+  const res = await api.post('/admin/marketing/segments/preview-query', criteria);
   return res.data?.data || res.data;
 }
 
@@ -103,10 +136,13 @@ export async function previewAudience(filterCriteria: Record<string, any>): Prom
 // ==========================================
 
 export async function listTemplates(category?: string): Promise<EmailTemplate[]> {
-  const params: any = {};
-  if (category) params.category = category;
-  const res = await api.get('/admin/marketing/templates', { params });
-  return res.data?.data || res.data;
+  const res = await api.get('/admin/marketing/templates');
+  const payload = res.data?.data || res.data;
+  const templates: EmailTemplate[] = Array.isArray(payload) ? payload : [];
+  if (category) {
+    return templates.filter((t) => t.category === category);
+  }
+  return templates;
 }
 
 export async function getTemplate(id: string): Promise<EmailTemplate> {
@@ -115,13 +151,13 @@ export async function getTemplate(id: string): Promise<EmailTemplate> {
 }
 
 export async function createTemplate(data: {
-  title: string;
+  name: string;
   category: string;
   subject: string;
   preheader?: string;
-  htmlContent: string;
-  plainText?: string;
+  content: string;
   variables?: string[];
+  active?: boolean;
 }): Promise<EmailTemplate> {
   const res = await api.post('/admin/marketing/templates', data);
   return res.data?.data || res.data;
@@ -129,9 +165,17 @@ export async function createTemplate(data: {
 
 export async function updateTemplate(
   id: string,
-  data: Partial<EmailTemplate>,
+  data: {
+    name?: string;
+    category?: string;
+    subject?: string;
+    preheader?: string;
+    content?: string;
+    variables?: string[];
+    active?: boolean;
+  },
 ): Promise<EmailTemplate> {
-  const res = await api.put(`/admin/marketing/templates/${id}`, data);
+  const res = await api.patch(`/admin/marketing/templates/${id}`, data);
   return res.data?.data || res.data;
 }
 
@@ -143,11 +187,22 @@ export async function deleteTemplate(id: string): Promise<void> {
 // CAMPAIGNS API
 // ==========================================
 
-export async function listCampaigns(status?: string): Promise<Campaign[]> {
-  const params: any = {};
-  if (status) params.status = status;
+export async function listCampaigns(params: {
+  page?: number;
+  limit?: number;
+} = {}): Promise<CampaignListResponse> {
   const res = await api.get('/admin/marketing/campaigns', { params });
-  return res.data?.data || res.data;
+  const payload = res.data?.data || res.data;
+  if (Array.isArray(payload)) {
+    return {
+      data: payload,
+      meta: { total: payload.length, page: 1, limit: payload.length || 10, totalPages: 1 },
+    };
+  }
+  return {
+    data: Array.isArray(payload?.data) ? payload.data : [],
+    meta: payload?.meta || { total: 0, page: 1, limit: 10, totalPages: 1 },
+  };
 }
 
 export async function getCampaign(id: string): Promise<Campaign> {
@@ -156,12 +211,10 @@ export async function getCampaign(id: string): Promise<Campaign> {
 }
 
 export async function createCampaign(data: {
-  title: string;
+  name: string;
   subject: string;
   preheader?: string;
   content: string;
-  ctaText?: string;
-  ctaUrl?: string;
   segmentId?: string;
   templateId?: string;
   scheduledAt?: string;
@@ -172,34 +225,39 @@ export async function createCampaign(data: {
 
 export async function updateCampaign(
   id: string,
-  data: Partial<Campaign>,
+  data: {
+    name?: string;
+    subject?: string;
+    preheader?: string;
+    content?: string;
+    segmentId?: string;
+    templateId?: string;
+    scheduledAt?: string;
+  },
 ): Promise<Campaign> {
-  const res = await api.put(`/admin/marketing/campaigns/${id}`, data);
+  const res = await api.patch(`/admin/marketing/campaigns/${id}`, data);
   return res.data?.data || res.data;
 }
 
-export async function dryRunCampaign(id: string): Promise<{
-  campaignId: string;
-  title: string;
-  status: string;
-  segmentApplied: string;
-  totalAudienceIdentified: number;
-  excludedNoMarketingConsent: number;
-  validDeliverableRecipients: number;
-  sampleRecipients: Array<{ id: string; email: string; fullName: string }>;
-  protectionVerified: boolean;
-}> {
+export async function deleteCampaign(id: string): Promise<void> {
+  await api.delete(`/admin/marketing/campaigns/${id}`);
+}
+
+export async function dryRunCampaign(id: string): Promise<CampaignDryRunResult> {
   const res = await api.post(`/admin/marketing/campaigns/${id}/dry-run`);
   return res.data?.data || res.data;
 }
 
-export async function sendTestEmail(id: string, targetEmail: string) {
-  const res = await api.post(`/admin/marketing/campaigns/${id}/send-test`, { targetEmail });
+export async function sendTestEmail(id: string, email: string) {
+  const res = await api.post(`/admin/marketing/campaigns/${id}/send-test`, { email });
   return res.data?.data || res.data;
 }
 
-export async function scheduleOrSendCampaign(id: string) {
-  const res = await api.post(`/admin/marketing/campaigns/${id}/schedule`);
+export async function scheduleOrSendCampaign(id: string, scheduledAt?: string) {
+  const res = await api.post(
+    `/admin/marketing/campaigns/${id}/schedule`,
+    scheduledAt ? { scheduledAt } : undefined,
+  );
   return res.data?.data || res.data;
 }
 
