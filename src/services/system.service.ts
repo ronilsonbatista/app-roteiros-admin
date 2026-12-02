@@ -47,13 +47,13 @@ export interface GlobalSearchResult {
 export interface AuditLogItem {
   id: string;
   action: string;
-  entityType: string;
-  entityId: string;
-  details?: Record<string, any>;
+  entity: string;
+  entityId: string | null;
+  details?: Record<string, any> | null;
   userId: string | null;
   userEmail: string | null;
   ipAddress: string | null;
-  userAgent: string | null;
+  userAgent?: string | null;
   createdAt: string;
 }
 
@@ -88,8 +88,9 @@ export async function executeGlobalSearch(query: string): Promise<GlobalSearchRe
 export async function listAuditLogs(params: {
   page?: number;
   limit?: number;
-  entityType?: string;
+  entity?: string;
   action?: string;
+  userId?: string;
 } = {}): Promise<AuditLogsResponse> {
   const res = await api.get('/admin/system/audit-logs', { params });
   return res.data?.data || res.data;

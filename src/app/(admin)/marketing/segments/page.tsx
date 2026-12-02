@@ -2,17 +2,13 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { 
-  Layers, 
-  Plus, 
-  Trash2, 
-  Users, 
-  Eye, 
-  ArrowLeft, 
-  ShieldCheck, 
+import {
+  Layers,
+  Plus,
+  Trash2,
+  ArrowLeft,
   RefreshCw,
   Sparkles,
-  CheckCircle2
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -20,13 +16,13 @@ import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/admin/page-header';
 import { StatusBadge } from '@/components/admin/status-badge';
 import { EmptyState } from '@/components/admin/empty-state';
-import { 
-  listSegments, 
-  createSegment, 
-  deleteSegment, 
-  previewAudience, 
-  Segment, 
-  AudiencePreviewResult 
+import {
+  listSegments,
+  createSegment,
+  deleteSegment,
+  previewAudience,
+  Segment,
+  AudiencePreviewResult,
 } from '@/services/marketing.service';
 
 export default function MarketingSegmentsPage() {
@@ -37,7 +33,6 @@ export default function MarketingSegmentsPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [stage, setStage] = useState('');
   const [hasPurchases, setHasPurchases] = useState<string>('all');
   const [hasTrips, setHasTrips] = useState<string>('all');
   const [destination, setDestination] = useState('');
@@ -66,13 +61,15 @@ export default function MarketingSegmentsPage() {
 
   const buildCriteria = () => {
     const criteria: Record<string, any> = {};
-    if (stage) criteria.stage = stage;
     if (hasPurchases === 'true') criteria.hasPurchases = true;
     if (hasPurchases === 'false') criteria.hasPurchases = false;
     if (hasTrips === 'true') criteria.hasTrips = true;
     if (hasTrips === 'false') criteria.hasTrips = false;
     if (destination.trim()) criteria.destination = destination.trim();
-    if (daysInactive) criteria.daysInactive = parseInt(daysInactive, 10);
+    if (daysInactive) {
+      const parsed = parseInt(daysInactive, 10);
+      if (Number.isFinite(parsed) && parsed > 0) criteria.daysInactive = parsed;
+    }
     return criteria;
   };
 
@@ -102,12 +99,16 @@ export default function MarketingSegmentsPage() {
       await createSegment({
         name: name.trim(),
         description: description.trim() || undefined,
-        filterCriteria: criteria,
+        criteria,
       });
 
       setIsModalOpen(false);
       setName('');
       setDescription('');
+      setHasPurchases('all');
+      setHasTrips('all');
+      setDestination('');
+      setDaysInactive('');
       setPreviewResult(null);
       await fetchSegments();
     } catch (err: any) {
@@ -131,14 +132,13 @@ export default function MarketingSegmentsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
       <PageHeader
         category="MARKETING & REMARKETING"
         title="Segmentos de Audiência (LGPD Safe)"
-        subtitle="Regras de agrupamento de usuários baseadas em estágio do funil, histórico de compras e consentimento"
+        subtitle="Regras de agrupamento de usuários baseadas em histórico de compras, viagens e consentimento"
         breadcrumbs={[
           { label: 'Marketing', href: '/marketing' },
-          { label: 'Segmentos' }
+          { label: 'Segmentos' },
         ]}
         actions={
           <div className="flex items-center gap-2">
@@ -163,7 +163,6 @@ export default function MarketingSegmentsPage() {
         }
       />
 
-      {/* Grid */}
       {isLoading ? (
         <Card className="p-12 text-center text-slate-400 text-xs bg-white border border-slate-200/90">
           <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-[#001F5B]" />
@@ -190,16 +189,15 @@ export default function MarketingSegmentsPage() {
                 <h3 className="text-sm font-bold text-slate-900">{s.name}</h3>
                 {s.description && <p className="text-xs text-slate-500">{s.description}</p>}
 
-                {/* Criteria Breakdown */}
                 <div className="p-3 bg-slate-50 rounded-lg border border-slate-200/60 font-mono text-[11px] text-slate-600 space-y-1">
                   <div className="font-bold text-slate-700 text-[10px] uppercase">Critérios Registrados:</div>
-                  <pre className="whitespace-pre-wrap">{JSON.stringify(s.filterCriteria || (s as any).criteria || {}, null, 2)}</pre>
+                  <pre className="whitespace-pre-wrap">{JSON.stringify(s.criteria || {}, null, 2)}</pre>
                 </div>
               </div>
 
               <div className="flex items-center justify-between pt-3 border-t border-slate-100">
                 <span className="text-[11px] text-slate-400 font-mono">
-                  {(s as any).userCount !== undefined ? `${(s as any).userCount} usuários` : 'Audiência Dinâmica'}
+                  {typeof s.cachedCount === 'number' ? `${s.cachedCount} usuários elegíveis` : 'Audiência Dinâmica'}
                 </span>
                 <Button
                   variant="ghost"
@@ -249,24 +247,11 @@ export default function MarketingSegmentsPage() {
             </div>
 
             <div className="p-3 bg-slate-50 rounded-lg border border-slate-200/60 space-y-3">
-              <span className="font-bold text-slate-800 uppercase tracking-wider text-[10px] font-mono block">Filtros de Segmentação</span>
+              <span className="font-bold text-slate-800 uppercase tracking-wider text-[10px] font-mono block">
+                Filtros de Segmentação
+              </span>
 
               <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="font-medium text-slate-600">Estágio do Funil</label>
-                  <select
-                    value={stage}
-                    onChange={(e) => setStage(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
-                  >
-                    <option value="">Todos</option>
-                    <option value="CUSTOMER_PAID">Cliente Pago</option>
-                    <option value="PROSPECT">Prospect (Preview)</option>
-                    <option value="CUSTOMER_UNPAID">Cadastrado Sem Compra</option>
-                    <option value="LEAD">Lead Inicial</option>
-                  </select>
-                </div>
-
                 <div className="space-y-1">
                   <label className="font-medium text-slate-600">Filtro de Compras</label>
                   <select
@@ -279,9 +264,7 @@ export default function MarketingSegmentsPage() {
                     <option value="false">Sem Compra</option>
                   </select>
                 </div>
-              </div>
 
-              <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="font-medium text-slate-600">Filtro de Viagens</label>
                   <select
@@ -294,7 +277,9 @@ export default function MarketingSegmentsPage() {
                     <option value="false">Sem Viagem</option>
                   </select>
                 </div>
+              </div>
 
+              <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="font-medium text-slate-600">Destino Específico</label>
                   <Input
@@ -305,10 +290,21 @@ export default function MarketingSegmentsPage() {
                     className="text-xs h-8 bg-white"
                   />
                 </div>
+
+                <div className="space-y-1">
+                  <label className="font-medium text-slate-600">Dias Inativo (mín.)</label>
+                  <Input
+                    type="number"
+                    min={1}
+                    placeholder="Ex: 30"
+                    value={daysInactive}
+                    onChange={(e) => setDaysInactive(e.target.value)}
+                    className="text-xs h-8 bg-white"
+                  />
+                </div>
               </div>
             </div>
 
-            {/* Calculate Audience Button */}
             <div className="flex items-center justify-between">
               <Button
                 type="button"
@@ -323,7 +319,7 @@ export default function MarketingSegmentsPage() {
 
               {previewResult && (
                 <span className="font-mono text-xs font-bold text-[#001F5B]">
-                  {previewResult.deliverableAudience ?? (previewResult as any).eligibleCount ?? 0} usuários elegíveis LGPD
+                  {previewResult.eligibleCount ?? 0} elegíveis LGPD (de {previewResult.totalMatching ?? 0})
                 </span>
               )}
             </div>

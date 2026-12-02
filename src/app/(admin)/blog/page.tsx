@@ -539,6 +539,40 @@ export default function BlogAdminPage() {
                 />
               </div>
 
+              <div className="space-y-1">
+                <label className="font-semibold text-slate-700">URL da Imagem de Capa</label>
+                <Input
+                  type="url"
+                  placeholder="https://..."
+                  value={coverImage}
+                  onChange={(e) => setCoverImage(e.target.value)}
+                  className="text-xs h-9 bg-slate-50"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="font-semibold text-slate-700">Tags (separadas por vírgula)</label>
+                  <Input
+                    type="text"
+                    placeholder="roteiro, dicas, turismo"
+                    value={tagsInput}
+                    onChange={(e) => setTagsInput(e.target.value)}
+                    className="text-xs h-9 bg-slate-50 font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-semibold text-slate-700">Destinos Relacionados (vírgula)</label>
+                  <Input
+                    type="text"
+                    placeholder="Paris, Roma, Lisboa"
+                    value={destinationsInput}
+                    onChange={(e) => setDestinationsInput(e.target.value)}
+                    className="text-xs h-9 bg-slate-50"
+                  />
+                </div>
+              </div>
+
               {/* SEO Meta */}
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-200/60 space-y-3">
                 <span className="font-bold text-slate-800 uppercase tracking-wider text-[10px] font-mono block">Otimização SEO</span>

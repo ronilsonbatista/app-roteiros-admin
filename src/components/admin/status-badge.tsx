@@ -16,10 +16,11 @@ import {
 export type StatusType = 
   | 'PAID' | 'PENDING' | 'CANCELLED' | 'REFUNDED' | 'EXPIRED' | 'CHARGEBACK'
   | 'CUSTOMER_PAID' | 'PROSPECT' | 'QUALIFIED' | 'ENGAGED' | 'DISQUALIFIED' | 'NEW_LEAD'
-  | 'DRAFT' | 'PUBLISHED' | 'ARCHIVED' | 'COMPLETED' | 'PREMIUM_UNLOCKED'
+  | 'COLLECTING' | 'READY_TO_GENERATE' | 'GENERATING' | 'PREVIEW_READY' | 'AUTH_REQUIRED' | 'CLAIMED' | 'CHECKOUT_PENDING'
+  | 'DRAFT' | 'REVIEW' | 'PUBLISHED' | 'ARCHIVED' | 'COMPLETED' | 'PREMIUM_UNLOCKED'
   | 'OPERATIONAL' | 'ATTENTION' | 'UNAVAILABLE' | 'NOT_CONFIGURED' | 'HEALTHY' | 'UP' | 'DOWN'
   | 'ACTIVE' | 'INACTIVE' | 'BLOCKED'
-  | 'SENT' | 'SENDING' | 'SCHEDULED' | 'FAILED'
+  | 'SENT' | 'SENDING' | 'PROCESSING' | 'PARTIALLY_SENT' | 'SCHEDULED' | 'FAILED' | 'SUCCESS'
   | string;
 
 interface StatusBadgeProps {
@@ -107,14 +108,83 @@ export function StatusBadge({ status, label, className, size = 'sm' }: StatusBad
       displayLabel = label || 'Desqualificado';
       break;
 
+    // GuestJourneyStatus (Leads)
+    case 'COLLECTING':
+      styles = "bg-slate-100 text-slate-700 border-slate-200";
+      icon = <Clock className="w-3 h-3 text-slate-500 shrink-0" />;
+      displayLabel = label || 'Coletando dados';
+      break;
+
+    case 'READY_TO_GENERATE':
+      styles = "bg-sky-50 text-sky-700 border-sky-200/60";
+      icon = <Sparkles className="w-3 h-3 text-sky-600 shrink-0" />;
+      displayLabel = label || 'Pronto p/ gerar';
+      break;
+
+    case 'GENERATING':
+      styles = "bg-blue-50 text-blue-700 border-blue-200/60";
+      icon = <Clock className="w-3 h-3 text-blue-600 animate-spin shrink-0" />;
+      displayLabel = label || 'Gerando roteiro';
+      break;
+
+    case 'PREVIEW_READY':
+      styles = "bg-indigo-50 text-indigo-700 border-indigo-200/60";
+      icon = <Sparkles className="w-3 h-3 text-indigo-600 shrink-0" />;
+      displayLabel = label || 'Preview pronto';
+      break;
+
+    case 'AUTH_REQUIRED':
+      styles = "bg-amber-50 text-amber-700 border-amber-200/60";
+      icon = <Clock className="w-3 h-3 text-amber-600 shrink-0" />;
+      displayLabel = label || 'Aguardando login';
+      break;
+
+    case 'CLAIMED':
+      styles = "bg-teal-50 text-teal-700 border-teal-200/60";
+      icon = <CheckCircle2 className="w-3 h-3 text-teal-600 shrink-0" />;
+      displayLabel = label || 'Conta vinculada';
+      break;
+
+    case 'CHECKOUT_PENDING':
+      styles = "bg-amber-50 text-amber-800 border-amber-200";
+      icon = <Clock className="w-3 h-3 text-amber-600 shrink-0" />;
+      displayLabel = label || 'Checkout pendente';
+      break;
+
     // Trip & Content status
     case 'PUBLISHED':
     case 'PUBLICADO':
     case 'ACTIVE':
     case 'ATIVO':
+    case 'SUCCESS':
       styles = "bg-emerald-50 text-emerald-700 border-emerald-200/60";
       icon = <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />;
-      displayLabel = label || (normalized.includes('PUBLISH') ? 'Publicado' : 'Ativo');
+      displayLabel =
+        label ||
+        (normalized.includes('PUBLISH')
+          ? 'Publicado'
+          : normalized === 'SUCCESS'
+            ? 'Sucesso'
+            : 'Ativo');
+      break;
+
+    case 'COMPLETED':
+      styles = "bg-blue-50 text-blue-700 border-blue-200/60";
+      icon = <CheckCircle2 className="w-3 h-3 text-blue-600 shrink-0" />;
+      displayLabel = label || 'Concluído';
+      break;
+
+    case 'REVIEW':
+      styles = "bg-amber-50 text-amber-700 border-amber-200/60";
+      icon = <Clock className="w-3 h-3 text-amber-600 shrink-0" />;
+      displayLabel = label || 'Em revisão';
+      break;
+
+    case 'ARCHIVED':
+    case 'ARQUIVADO':
+      styles = "bg-slate-100 text-slate-600 border-slate-200";
+      icon = <XCircle className="w-3 h-3 text-slate-500 shrink-0" />;
+      displayLabel = label || 'Arquivado';
       break;
 
     case 'DRAFT':
@@ -185,9 +255,16 @@ export function StatusBadge({ status, label, className, size = 'sm' }: StatusBad
 
     case 'SENDING':
     case 'ENVIANDO':
+    case 'PROCESSING':
       styles = "bg-blue-50 text-blue-700 border-blue-200/60";
       icon = <Clock className="w-3 h-3 text-blue-600 animate-spin shrink-0" />;
-      displayLabel = label || 'Enviando';
+      displayLabel = label || (normalized === 'PROCESSING' ? 'Processando' : 'Enviando');
+      break;
+
+    case 'PARTIALLY_SENT':
+      styles = "bg-amber-50 text-amber-700 border-amber-200/60";
+      icon = <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />;
+      displayLabel = label || 'Envio parcial';
       break;
 
     case 'SCHEDULED':

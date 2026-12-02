@@ -3,18 +3,17 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
+import { getCookie } from '@/lib/cookies';
 
 export default function RootPage() {
   const router = useRouter();
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const token = localStorage.getItem('token');
-      if (token) {
-        router.replace('/dashboard');
-      } else {
-        router.replace('/login');
-      }
+    const token = getCookie('accessToken');
+    if (token) {
+      router.replace('/dashboard');
+    } else {
+      router.replace('/login');
     }
   }, [router]);
 

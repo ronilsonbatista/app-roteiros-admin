@@ -58,12 +58,12 @@ export async function createBlogPost(data: Partial<BlogPost>): Promise<BlogPost>
 }
 
 export async function updateBlogPost(id: string, data: Partial<BlogPost>): Promise<BlogPost> {
-  const res = await api.put(`/admin/blog/posts/${id}`, data);
+  const res = await api.patch(`/admin/blog/posts/${id}`, data);
   return res.data?.data || res.data;
 }
 
 export async function publishBlogPost(id: string): Promise<BlogPost> {
-  const res = await api.post(`/admin/blog/posts/${id}/publish`);
+  const res = await api.patch(`/admin/blog/posts/${id}/publish`);
   return res.data?.data || res.data;
 }
 

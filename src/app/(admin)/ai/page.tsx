@@ -42,6 +42,17 @@ import {
   ExternalLink
 } from 'lucide-react';
 
+const formatRequestDuration = (req: AIRequest): string => {
+  const durationMs = (req as AIRequest & { durationMs?: number }).durationMs;
+  if (typeof durationMs === 'number' && Number.isFinite(durationMs)) {
+    return `${(Math.max(0, durationMs) / 1000).toFixed(2)}s`;
+  }
+  if (!req.createdAt || !req.updatedAt) return '-';
+  const diffMs = new Date(req.updatedAt).getTime() - new Date(req.createdAt).getTime();
+  if (!Number.isFinite(diffMs) || diffMs < 0) return '-';
+  return `${(diffMs / 1000).toFixed(2)}s`;
+};
+
 export default function AiAdminPage() {
   const [requests, setRequests] = useState<AIRequest[]>([]);
   const [meta, setMeta] = useState({ total: 0, page: 1, limit: 10, totalPages: 0 });
@@ -214,7 +225,7 @@ export default function AiAdminPage() {
         />
         <MetricCard
           title="TEMPO MÉDIO DE LATÊNCIA"
-          value={`${((kpis.averageTime || 0) / 1000).toFixed(2)}s`}
+          value={`${(kpis.averageTime || 0).toFixed(2)}s`}
           subtitle="Duração média por chamada"
           icon={Clock}
         />
@@ -346,7 +357,7 @@ export default function AiAdminPage() {
 
                     {/* Duration */}
                     <td className="px-4 py-3 text-center font-mono text-[11px]">
-                      {(r as any).durationMs ? `${((r as any).durationMs / 1000).toFixed(2)}s` : '-'}
+                      {formatRequestDuration(r)}
                     </td>
 
                     {/* Date */}
@@ -430,7 +441,7 @@ export default function AiAdminPage() {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-bold uppercase text-slate-400 font-mono">Duração</span>
-                  <span className="font-mono text-slate-900">{(selectedRequest as any).durationMs ? `${((selectedRequest as any).durationMs / 1000).toFixed(2)}s` : '-'}</span>
+                  <span className="font-mono text-slate-900">{formatRequestDuration(selectedRequest)}</span>
                 </div>
                 {selectedRequest.baseTripId && (
                   <div className="flex items-center justify-between pt-1 border-t border-slate-200/50">

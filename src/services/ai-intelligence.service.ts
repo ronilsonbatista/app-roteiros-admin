@@ -1,23 +1,26 @@
 import api from '@/lib/axios';
 
+export type ContentStatus = 'DRAFT' | 'REVIEW' | 'SCHEDULED' | 'PUBLISHED' | 'ARCHIVED';
+
 export interface AIGuideline {
   id: string;
+  key: string;
   name: string;
-  category: string;
+  description: string | null;
   content: string;
-  isActive: boolean;
-  version: number;
-  createdAt: string;
+  active: boolean;
   updatedAt: string;
 }
 
 export interface KnowledgeArticle {
   id: string;
   title: string;
+  slug: string;
   category: string;
   destination: string | null;
+  summary: string | null;
   content: string;
-  tags: string[];
+  status: ContentStatus;
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -73,25 +76,12 @@ export async function listGuidelines(): Promise<AIGuideline[]> {
   return res.data?.data || res.data;
 }
 
-export async function createGuideline(data: {
-  name: string;
-  category: string;
-  content: string;
-}): Promise<AIGuideline> {
-  const res = await api.post('/admin/ai-intelligence/guidelines', data);
-  return res.data?.data || res.data;
-}
-
 export async function updateGuideline(
-  id: string,
-  data: Partial<AIGuideline>,
+  key: string,
+  data: { content: string; active?: boolean },
 ): Promise<AIGuideline> {
-  const res = await api.put(`/admin/ai-intelligence/guidelines/${id}`, data);
+  const res = await api.patch(`/admin/ai-intelligence/guidelines/${encodeURIComponent(key)}`, data);
   return res.data?.data || res.data;
-}
-
-export async function deleteGuideline(id: string): Promise<void> {
-  await api.delete(`/admin/ai-intelligence/guidelines/${id}`);
 }
 
 // ==========================================
@@ -113,10 +103,12 @@ export async function getKnowledgeArticle(id: string): Promise<KnowledgeArticle>
 
 export async function createKnowledgeArticle(data: {
   title: string;
+  slug?: string;
   category: string;
   destination?: string;
+  summary?: string;
   content: string;
-  tags?: string[];
+  status?: ContentStatus;
 }): Promise<KnowledgeArticle> {
   const res = await api.post('/admin/ai-intelligence/knowledge', data);
   return res.data?.data || res.data;
@@ -124,9 +116,17 @@ export async function createKnowledgeArticle(data: {
 
 export async function updateKnowledgeArticle(
   id: string,
-  data: Partial<KnowledgeArticle>,
+  data: {
+    title?: string;
+    slug?: string;
+    category?: string;
+    destination?: string;
+    summary?: string;
+    content?: string;
+    status?: ContentStatus;
+  },
 ): Promise<KnowledgeArticle> {
-  const res = await api.put(`/admin/ai-intelligence/knowledge/${id}`, data);
+  const res = await api.patch(`/admin/ai-intelligence/knowledge/${id}`, data);
   return res.data?.data || res.data;
 }
 

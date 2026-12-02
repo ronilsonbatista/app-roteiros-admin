@@ -64,7 +64,7 @@ export default function SystemStatusPage() {
       const res = await listAuditLogs({
         page: pageToLoad,
         limit: 15,
-        entityType: entityFilter || undefined,
+        entity: entityFilter || undefined,
         action: actionFilter || undefined,
       });
       setAuditLogs(res.data);
@@ -353,7 +353,8 @@ export default function SystemStatusPage() {
                         </td>
                         <td className="px-4 py-3 font-mono">
                           <span className="inline-block px-2 py-0.5 rounded text-[10px] bg-slate-100 text-slate-700 border border-slate-200">
-                            {log.entityType} #{log.entityId?.substring(0, 8)}
+                            {log.entity}
+                            {log.entityId ? ` #${log.entityId.substring(0, 8)}` : ''}
                           </span>
                         </td>
                         <td className="px-4 py-3">

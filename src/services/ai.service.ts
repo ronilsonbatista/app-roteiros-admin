@@ -114,12 +114,17 @@ export async function getAIUsageKPIs(): Promise<AIUsageKPIs> {
   try {
     const sample = await listAIRequests({ page: 1, limit: 20 });
     if (sample.data && sample.data.length > 0) {
-      const times = sample.data.map(req => {
-        const start = new Date(req.createdAt).getTime();
-        const end = new Date(req.updatedAt).getTime();
-        return (end - start) / 1000;
-      });
-      averageTime = times.reduce((a, b) => a + b, 0) / times.length;
+      const times = sample.data
+        .map((req) => {
+          const start = new Date(req.createdAt).getTime();
+          const end = new Date(req.updatedAt).getTime();
+          if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+          return Math.max(0, end - start) / 1000;
+        })
+        .filter((t): t is number => t !== null);
+      if (times.length > 0) {
+        averageTime = times.reduce((a, b) => a + b, 0) / times.length;
+      }
     }
   } catch (err) {
     console.error('Error calculating average execution time:', err);
