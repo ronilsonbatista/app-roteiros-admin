@@ -42,6 +42,7 @@ export interface BaseAttraction {
   accessibility?: string | null;
   goodForKids: boolean;
   goodForElders: boolean;
+  goodForRainyDays: boolean;
   observations?: string | null;
   notes?: string | null;
   order: number;
@@ -102,6 +103,10 @@ export interface BaseTrip {
   shortDescription?: string | null;
   fullDescription?: string | null;
   coverImage?: string | null;
+  slug?: string | null;
+  cardImage?: string | null;
+  homeSortOrder?: number | null;
+  providerPlaceId?: string | null;
   bestTime?: string | null;
   climate?: string | null;
   averageBudget?: number | null;
@@ -130,7 +135,11 @@ export interface CreateBaseTripDto {
   profile?: string;
   shortDescription?: string;
   fullDescription?: string;
-  coverImage?: string;
+  coverImage?: string | null;
+  slug?: string | null;
+  cardImage?: string | null;
+  homeSortOrder?: number | null;
+  providerPlaceId?: string | null;
   bestTime?: string;
   climate?: string;
   averageBudget?: number;
@@ -176,6 +185,7 @@ export interface CreateBaseAttractionDto {
   accessibility?: string;
   goodForKids?: boolean;
   goodForElders?: boolean;
+  goodForRainyDays?: boolean;
   observations?: string;
   notes?: string;
   order: number;
@@ -202,6 +212,59 @@ export interface CreateBaseRestaurantDto {
 }
 
 export type UpdateBaseRestaurantDto = Partial<CreateBaseRestaurantDto>;
+
+export interface HomeDestinationReadiness {
+  isActiveOnHome: boolean;
+  isConfiguredForHome: boolean;
+  missingCriteria: string[];
+}
+
+/**
+ * Mirrors Core HomeService.listDestinations eligibility:
+ * PUBLISHED + PUBLIC + slug + homeSortOrder + providerPlaceId + coverImage.
+ */
+export function getHomeDestinationReadiness(trip: {
+  status: BaseTripStatus;
+  visibility: BaseTripVisibility;
+  slug?: string | null;
+  homeSortOrder?: number | null;
+  providerPlaceId?: string | null;
+  coverImage?: string | null;
+  cardImage?: string | null;
+}): HomeDestinationReadiness {
+  const missingCriteria: string[] = [];
+  if (trip.status !== 'PUBLISHED') missingCriteria.push('Status PUBLISHED');
+  if (trip.visibility !== 'PUBLIC') missingCriteria.push('Visibilidade PUBLIC');
+  if (!trip.slug?.trim()) missingCriteria.push('Slug');
+  if (trip.homeSortOrder === null || trip.homeSortOrder === undefined || Number.isNaN(trip.homeSortOrder)) {
+    missingCriteria.push('Ordem na Home');
+  }
+  if (!trip.providerPlaceId?.trim()) missingCriteria.push('Google Place ID');
+  if (!trip.coverImage?.trim()) missingCriteria.push('Imagem de Capa (coverImage)');
+
+  const isConfiguredForHome = Boolean(
+    trip.slug?.trim() ||
+    (trip.homeSortOrder !== null && trip.homeSortOrder !== undefined) ||
+    trip.cardImage?.trim() ||
+    trip.providerPlaceId?.trim()
+  );
+
+  return {
+    isActiveOnHome: missingCriteria.length === 0,
+    isConfiguredForHome,
+    missingCriteria,
+  };
+}
+
+export function slugifyDestination(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
 
 /**
  * List all base trips (templates)
