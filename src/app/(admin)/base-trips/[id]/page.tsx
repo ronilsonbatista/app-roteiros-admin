@@ -2,7 +2,7 @@
 import { ItineraryAiActions } from '@/components/admin/itinerary-ai-actions';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import {
   getBaseTripDetails,
@@ -18,13 +18,16 @@ import {
   deleteBaseRestaurant,
   enrichBaseAttraction,
   enrichBaseRestaurant,
+  getHomeDestinationReadiness,
+  slugifyDestination,
   BaseTrip,
   BaseTripDay,
   BaseAttraction,
   BaseRestaurant,
   ItineraryCategory,
   BaseTripStatus,
-  BaseTripVisibility
+  BaseTripVisibility,
+  UpdateBaseTripDto,
 } from '@/services/base-trips.service';
 import { searchPlaces, PlaceSearchResult } from '@/services/trips.service';
 
@@ -35,48 +38,45 @@ import { Card, CardContent } from '@/components/ui/card';
 import {
   Sheet,
   SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
-  SheetFooter
 } from '@/components/ui/sheet';
 
 import {
   ArrowLeft,
   RotateCw,
   Plus,
-  Plane,
   MapPin,
   Calendar,
-  Crown,
-  Eye,
   Edit,
   Trash2,
   AlertTriangle,
-  Info,
   CheckCircle2,
-  X,
   Compass,
-  Globe,
-  Coins,
-  Clock,
-  ExternalLink,
-  ChevronRight,
   Sparkles,
   Map,
   FileText,
   Utensils,
   Car,
   DollarSign,
-  Smile,
-  Accessibility,
-  HeartHandshake,
-  Navigation
+  Navigation,
+  CloudRain,
+  Home,
+  Search,
+  Wand2,
+  AlertCircle,
 } from 'lucide-react';
+
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (err && typeof err === 'object' && 'response' in err) {
+    const response = (err as { response?: { data?: { message?: string | string[] } } }).response;
+    const message = response?.data?.message;
+    if (Array.isArray(message)) return message.join(', ');
+    if (typeof message === 'string' && message.trim()) return message;
+  }
+  return fallback;
+}
 
 export default function BaseTripDetailPage() {
   const params = useParams();
-  const router = useRouter();
   const tripId = params.id as string;
 
   const [trip, setTrip] = useState<BaseTrip | null>(null);
@@ -89,17 +89,26 @@ export default function BaseTripDetailPage() {
   const [restaurantDrawerOpen, setRestaurantDrawerOpen] = useState(false);
   const [destinationDrawerOpen, setDestinationDrawerOpen] = useState(false);
 
-  // Form states for Destination / Written Session
+  // Form states for Destination / Written Session & Home Destinations
   const [destTitle, setDestTitle] = useState('');
   const [destDestination, setDestDestination] = useState('');
   const [destCountry, setDestCountry] = useState('');
   const [destCity, setDestCity] = useState('');
   const [destRegion, setDestRegion] = useState('');
   const [destProfile, setDestProfile] = useState('');
+  const [destBestTime, setDestBestTime] = useState('');
   const [destShortDescription, setDestShortDescription] = useState('');
   const [destFullDescription, setDestFullDescription] = useState('');
   const [destStatus, setDestStatus] = useState<BaseTripStatus>('DRAFT');
   const [destVisibility, setDestVisibility] = useState<BaseTripVisibility>('PUBLIC');
+  const [destSlug, setDestSlug] = useState('');
+  const [destCoverImage, setDestCoverImage] = useState('');
+  const [destCardImage, setDestCardImage] = useState('');
+  const [destHomeSortOrder, setDestHomeSortOrder] = useState('');
+  const [destProviderPlaceId, setDestProviderPlaceId] = useState('');
+  const [destPlaceQuery, setDestPlaceQuery] = useState('');
+  const [destPlaceResults, setDestPlaceResults] = useState<PlaceSearchResult[]>([]);
+  const [isSearchingDestPlaces, setIsSearchingDestPlaces] = useState(false);
 
   // Target IDs for nested creations
   const [activeDayId, setActiveDayId] = useState<string | null>(null);
@@ -132,6 +141,7 @@ export default function BaseTripDetailPage() {
   const [attractionReservationLink, setAttractionReservationLink] = useState('');
   const [attractionGoodForKids, setAttractionGoodForKids] = useState(false);
   const [attractionGoodForElders, setAttractionGoodForElders] = useState(false);
+  const [attractionGoodForRainyDays, setAttractionGoodForRainyDays] = useState(false);
   const [attractionAccessibility, setAttractionAccessibility] = useState('');
   const [attractionObservations, setAttractionObservations] = useState('');
   const [attractionNotes, setAttractionNotes] = useState('');
@@ -214,16 +224,16 @@ export default function BaseTripDetailPage() {
         ? Math.max(...data.days.map(d => d.dayNumber)) + 1 
         : 1;
       setDayNumber(nextDay);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error fetching base trip details:', err);
-      setError('Roteiro base não encontrado ou erro de conexão.');
+      setError(extractErrorMessage(err, 'Roteiro base não encontrado ou erro de conexão.'));
     } finally {
       setIsLoading(false);
     }
   }, [tripId]);
 
   useEffect(() => {
-    fetchTripDetails();
+    void fetchTripDetails();
   }, [fetchTripDetails]);
 
   // Open Edit Destination Drawer
@@ -235,14 +245,39 @@ export default function BaseTripDetailPage() {
     setDestCity(trip.city || '');
     setDestRegion(trip.region || '');
     setDestProfile(trip.profile || '');
+    setDestBestTime(trip.bestTime || '');
     setDestShortDescription(trip.shortDescription || '');
     setDestFullDescription(trip.fullDescription || '');
     setDestStatus(trip.status || 'DRAFT');
     setDestVisibility(trip.visibility || 'PUBLIC');
+    setDestSlug(trip.slug || '');
+    setDestCoverImage(trip.coverImage || '');
+    setDestCardImage(trip.cardImage || '');
+    setDestHomeSortOrder(
+      trip.homeSortOrder !== null && trip.homeSortOrder !== undefined ? String(trip.homeSortOrder) : ''
+    );
+    setDestProviderPlaceId(trip.providerPlaceId || '');
+    setDestPlaceQuery(trip.destination || '');
+    setDestPlaceResults([]);
     setDestinationDrawerOpen(true);
   };
 
-  // Save Destination (Title, Written Session, Status, etc.)
+  const handleSearchDestPlaces = async () => {
+    const query = (destPlaceQuery || destDestination).trim();
+    if (!query) return;
+    setIsSearchingDestPlaces(true);
+    try {
+      const results = await searchPlaces(query);
+      setDestPlaceResults(results);
+    } catch (err: unknown) {
+      console.error('Error searching destination places:', err);
+      alert(extractErrorMessage(err, 'Erro ao buscar destino no Google Places.'));
+    } finally {
+      setIsSearchingDestPlaces(false);
+    }
+  };
+
+  // Save Destination (Title, Written Session, Home Destinations, Status, etc.)
   const handleSaveDestination = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!destTitle.trim() || !destDestination.trim()) {
@@ -250,26 +285,78 @@ export default function BaseTripDetailPage() {
       return;
     }
 
+    if (destSlug.trim() && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(destSlug.trim())) {
+      alert('O slug deve usar apenas letras minúsculas, números e hífen (ex: rio-de-janeiro).');
+      return;
+    }
+
+    const parsedHomeSortOrder =
+      destHomeSortOrder.trim() !== '' ? Number(destHomeSortOrder.trim()) : null;
+    if (
+      parsedHomeSortOrder !== null &&
+      (!Number.isInteger(parsedHomeSortOrder) || parsedHomeSortOrder < 0)
+    ) {
+      alert('Ordem na Home deve ser um número inteiro maior ou igual a 0.');
+      return;
+    }
+
     setIsSaving(true);
     try {
-      await updateBaseTrip(tripId, {
+      const payload: UpdateBaseTripDto = {
         title: destTitle.trim(),
         destination: destDestination.trim(),
         country: destCountry.trim() || undefined,
         city: destCity.trim() || undefined,
         region: destRegion.trim() || undefined,
         profile: destProfile.trim() || undefined,
+        bestTime: destBestTime.trim() || undefined,
         shortDescription: destShortDescription.trim() || undefined,
         fullDescription: destFullDescription.trim() || undefined,
         status: destStatus,
         visibility: destVisibility,
-      });
-      alert('Destino e Sessão Escrita atualizados com sucesso!');
+      };
+
+      const trimmedCover = destCoverImage.trim();
+      if (trimmedCover) {
+        payload.coverImage = trimmedCover;
+      } else if (trip?.coverImage) {
+        payload.coverImage = null;
+      }
+
+      const trimmedSlug = destSlug.trim();
+      if (trimmedSlug) {
+        payload.slug = trimmedSlug;
+      } else if (trip?.slug) {
+        payload.slug = null;
+      }
+
+      const trimmedCardImage = destCardImage.trim();
+      if (trimmedCardImage) {
+        payload.cardImage = trimmedCardImage;
+      } else if (trip?.cardImage) {
+        payload.cardImage = null;
+      }
+
+      if (parsedHomeSortOrder !== null) {
+        payload.homeSortOrder = parsedHomeSortOrder;
+      } else if (trip && trip.homeSortOrder !== null && trip.homeSortOrder !== undefined) {
+        payload.homeSortOrder = null;
+      }
+
+      const trimmedPlaceId = destProviderPlaceId.trim();
+      if (trimmedPlaceId) {
+        payload.providerPlaceId = trimmedPlaceId;
+      } else if (trip?.providerPlaceId) {
+        payload.providerPlaceId = null;
+      }
+
+      await updateBaseTrip(tripId, payload);
+      alert('Destino, Sessão Escrita e configurações da Home atualizados com sucesso!');
       setDestinationDrawerOpen(false);
-      fetchTripDetails();
-    } catch (err: any) {
+      await fetchTripDetails();
+    } catch (err: unknown) {
       console.error('Error updating destination:', err);
-      alert(err.response?.data?.message || 'Erro ao atualizar dados do destino.');
+      alert(extractErrorMessage(err, 'Erro ao atualizar dados do destino.'));
     } finally {
       setIsSaving(false);
     }
@@ -362,6 +449,7 @@ export default function BaseTripDetailPage() {
       setAttractionReservationLink(item.reservationLink || '');
       setAttractionGoodForKids(item.goodForKids);
       setAttractionGoodForElders(item.goodForElders);
+      setAttractionGoodForRainyDays(Boolean(item.goodForRainyDays));
       setAttractionAccessibility(item.accessibility || '');
       setAttractionObservations(item.observations || '');
       setAttractionNotes(item.notes || '');
@@ -383,6 +471,7 @@ export default function BaseTripDetailPage() {
       setAttractionReservationLink('');
       setAttractionGoodForKids(false);
       setAttractionGoodForElders(false);
+      setAttractionGoodForRainyDays(false);
       setAttractionAccessibility('');
       setAttractionObservations('');
       setAttractionNotes('');
@@ -426,6 +515,7 @@ export default function BaseTripDetailPage() {
       reservationLink: attractionReservationLink.trim() || undefined,
       goodForKids: attractionGoodForKids,
       goodForElders: attractionGoodForElders,
+      goodForRainyDays: attractionGoodForRainyDays,
       accessibility: attractionAccessibility.trim() || undefined,
       observations: attractionObservations.trim() || undefined,
       notes: attractionNotes.trim() || undefined,
@@ -767,6 +857,135 @@ export default function BaseTripDetailPage() {
                 )}
               </CardContent>
             </Card>
+
+            {/* Home Destinations Card */}
+            {(() => {
+              const readiness = getHomeDestinationReadiness(trip);
+              return (
+                <Card className="border-slate-200 bg-white shadow-sm rounded-2xl overflow-hidden">
+                  <div className="p-4 border-b border-slate-100 bg-[#FF6A00]/5 flex items-center justify-between">
+                    <h3 className="font-extrabold text-[#001F5B] text-xs uppercase tracking-wider flex items-center gap-2">
+                      <Home className="w-4 h-4 text-[#FF6A00]" />
+                      Home Destinations (App)
+                    </h3>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={handleOpenEditDestination}
+                      className="h-7 px-2 text-xs font-semibold text-[#001F5B] hover:bg-white/80 cursor-pointer"
+                    >
+                      <Edit className="w-3 h-3 mr-1" />
+                      Configurar
+                    </Button>
+                  </div>
+                  <CardContent className="p-5 space-y-3.5 text-xs text-slate-700">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Elegibilidade</span>
+                      {readiness.isActiveOnHome ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Ativo na Home
+                        </span>
+                      ) : readiness.isConfiguredForHome ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                          <AlertCircle className="w-3 h-3" />
+                          Configuração parcial
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-semibold text-slate-400">Fora da Home</span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 border-t border-slate-100 pt-3">
+                      <div className="space-y-0.5">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Slug</span>
+                        <strong className="text-slate-800 text-xs font-mono block truncate">
+                          {trip.slug || 'Não definido'}
+                        </strong>
+                      </div>
+                      <div className="space-y-0.5">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Ordem na Home</span>
+                        <strong className="text-slate-800 text-xs font-bold block">
+                          {trip.homeSortOrder !== null && trip.homeSortOrder !== undefined
+                            ? `#${trip.homeSortOrder}`
+                            : 'Fora da Home'}
+                        </strong>
+                      </div>
+                    </div>
+
+                    <div className="space-y-0.5 border-t border-slate-100 pt-3">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">
+                        Google Place ID (providerPlaceId)
+                      </span>
+                      <strong className="text-slate-800 text-[11px] font-mono block break-all">
+                        {trip.providerPlaceId || 'Não vinculado'}
+                      </strong>
+                    </div>
+
+                    <div className="space-y-2 border-t border-slate-100 pt-3">
+                      <div className="space-y-0.5">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">
+                          Capa (coverImage)
+                        </span>
+                        {trip.coverImage ? (
+                          <div className="space-y-1">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={trip.coverImage}
+                              alt={`Capa de ${trip.destination}`}
+                              className="w-full h-24 object-cover rounded-lg border border-slate-200"
+                            />
+                            <a
+                              href={trip.coverImage}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[10px] text-[#001F5B] hover:underline truncate block"
+                            >
+                              {trip.coverImage}
+                            </a>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">Não definida</span>
+                        )}
+                      </div>
+
+                      <div className="space-y-0.5 pt-1">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">
+                          Card da Home (cardImage)
+                        </span>
+                        {trip.cardImage ? (
+                          <div className="space-y-1">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={trip.cardImage}
+                              alt={`Card de ${trip.destination}`}
+                              className="w-full h-20 object-cover rounded-lg border border-slate-200"
+                            />
+                            <a
+                              href={trip.cardImage}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[10px] text-[#001F5B] hover:underline truncate block"
+                            >
+                              {trip.cardImage}
+                            </a>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">Opcional (usa coverImage)</span>
+                        )}
+                      </div>
+                    </div>
+
+                    {!readiness.isActiveOnHome && (
+                      <div className="p-2.5 bg-amber-50/80 border border-amber-200 rounded-lg text-[11px] text-amber-800">
+                        <strong className="block mb-0.5">Critérios pendentes para Home:</strong>
+                        {readiness.missingCriteria.join(', ')}.
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              );
+            })()}
           </div>
 
           {/* Right panel: Day-by-Day itinerary builder (8 cols) */}
@@ -951,6 +1170,15 @@ export default function BaseTripDetailPage() {
                                         ❤️ family
                                       </span>
                                     )}
+                                    {attr.goodForRainyDays && (
+                                      <span
+                                        className="inline-flex items-center gap-1 text-[9px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded"
+                                        title="Ideal para dias de chuva"
+                                      >
+                                        <CloudRain className="w-3 h-3 text-sky-600" />
+                                        Chuva
+                                      </span>
+                                    )}
                                     {attr.providerPlaceId && (
                                       <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-600 bg-emerald-50 border border-emerald-100 px-1.5 py-0.5 rounded">
                                         <Navigation className="w-3 h-3 text-emerald-500" />
@@ -1045,7 +1273,7 @@ export default function BaseTripDetailPage() {
 
                                   {rest.recommendedDish && (
                                     <p className="text-[10px] text-slate-400 italic">
-                                      Prato sugerido: "{rest.recommendedDish}"
+                                      Prato sugerido: &ldquo;{rest.recommendedDish}&rdquo;
                                     </p>
                                   )}
 
@@ -1390,6 +1618,19 @@ export default function BaseTripDetailPage() {
                     className="rounded border-slate-300 text-[#001F5B] focus:ring-[#001F5B] cursor-pointer"
                   />
                   <span className="text-[11px] font-semibold text-slate-700">Bom para Idosos</span>
+                </label>
+
+                <label className="flex items-center gap-2 cursor-pointer col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={attractionGoodForRainyDays}
+                    onChange={(e) => setAttractionGoodForRainyDays(e.target.checked)}
+                    className="rounded border-slate-300 text-[#001F5B] focus:ring-[#001F5B] cursor-pointer"
+                  />
+                  <CloudRain className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                  <span className="text-[11px] font-semibold text-slate-700">
+                    Ideal para Dias de Chuva (ambiente coberto / indoor)
+                  </span>
                 </label>
               </div>
 
@@ -1847,20 +2088,20 @@ export default function BaseTripDetailPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                    Região
-                  </label>
-                  <Input
-                    type="text"
-                    placeholder="Ex: Île-de-France"
-                    value={destRegion}
-                    onChange={(e) => setDestRegion(e.target.value)}
-                    className="h-10 border-slate-200 rounded-lg text-xs"
-                  />
-                </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                  Região
+                </label>
+                <Input
+                  type="text"
+                  placeholder="Ex: Île-de-France"
+                  value={destRegion}
+                  onChange={(e) => setDestRegion(e.target.value)}
+                  className="h-10 border-slate-200 rounded-lg text-xs"
+                />
+              </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
                     Perfil Recomendado
@@ -1870,6 +2111,19 @@ export default function BaseTripDetailPage() {
                     placeholder="Ex: Cultural, Gastronômico, Casal"
                     value={destProfile}
                     onChange={(e) => setDestProfile(e.target.value)}
+                    className="h-10 border-slate-200 rounded-lg text-xs"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                    Melhor Época (bestTime)
+                  </label>
+                  <Input
+                    type="text"
+                    placeholder="Ex: Abril a Outubro"
+                    value={destBestTime}
+                    onChange={(e) => setDestBestTime(e.target.value)}
                     className="h-10 border-slate-200 rounded-lg text-xs"
                   />
                 </div>
@@ -1904,6 +2158,152 @@ export default function BaseTripDetailPage() {
                     <option value="INTERNAL">Interno / Equipe (INTERNAL)</option>
                     <option value="PRIVATE">Privado (PRIVATE)</option>
                   </select>
+                </div>
+              </div>
+
+              {/* Home Destinations Section */}
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-[#001F5B] flex items-center gap-1.5">
+                    <Home className="w-3.5 h-3.5 text-[#FF6A00]" />
+                    Home Destinations (App)
+                  </h3>
+                  {(() => {
+                    const draftReadiness = getHomeDestinationReadiness({
+                      status: destStatus,
+                      visibility: destVisibility,
+                      slug: destSlug,
+                      homeSortOrder: destHomeSortOrder.trim() !== '' ? Number(destHomeSortOrder) : null,
+                      providerPlaceId: destProviderPlaceId,
+                      coverImage: destCoverImage,
+                      cardImage: destCardImage,
+                    });
+                    return draftReadiness.isActiveOnHome ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                        <CheckCircle2 className="w-3 h-3" />
+                        Elegível para Home
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-slate-500">
+                        {draftReadiness.isConfiguredForHome ? 'Faltam critérios' : 'Fora da Home'}
+                      </span>
+                    );
+                  })()}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Slug</label>
+                      <button
+                        type="button"
+                        onClick={() => setDestSlug(slugifyDestination(destDestination || destTitle))}
+                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#001F5B] hover:text-[#FF6A00] cursor-pointer"
+                      >
+                        <Wand2 className="w-3 h-3" />
+                        Gerar
+                      </button>
+                    </div>
+                    <Input
+                      type="text"
+                      placeholder="ex: paris"
+                      value={destSlug}
+                      onChange={(e) => setDestSlug(e.target.value)}
+                      className="h-9 border-slate-200 rounded-lg text-xs bg-white font-mono"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                      Ordem na Home (homeSortOrder)
+                    </label>
+                    <Input
+                      type="number"
+                      min={0}
+                      placeholder="Vazio = fora da Home"
+                      value={destHomeSortOrder}
+                      onChange={(e) => setDestHomeSortOrder(e.target.value)}
+                      className="h-9 border-slate-200 rounded-lg text-xs bg-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                    URL da Capa (coverImage)
+                  </label>
+                  <Input
+                    type="url"
+                    placeholder="https://..."
+                    value={destCoverImage}
+                    onChange={(e) => setDestCoverImage(e.target.value)}
+                    className="h-9 border-slate-200 rounded-lg text-xs bg-white"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                    URL da Imagem do Card (cardImage)
+                  </label>
+                  <Input
+                    type="url"
+                    placeholder="https://... (opcional)"
+                    value={destCardImage}
+                    onChange={(e) => setDestCardImage(e.target.value)}
+                    className="h-9 border-slate-200 rounded-lg text-xs bg-white"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                    Google Place ID (providerPlaceId)
+                  </label>
+                  <div className="flex gap-2">
+                    <Input
+                      type="text"
+                      placeholder="ChIJ..."
+                      value={destProviderPlaceId}
+                      onChange={(e) => setDestProviderPlaceId(e.target.value)}
+                      className="h-9 border-slate-200 rounded-lg text-xs bg-white font-mono flex-1"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isSearchingDestPlaces}
+                      onClick={handleSearchDestPlaces}
+                      className="h-9 px-3 text-xs border-slate-200 bg-white cursor-pointer shrink-0"
+                    >
+                      <Search className="w-3.5 h-3.5 mr-1" />
+                      {isSearchingDestPlaces ? '...' : 'Buscar'}
+                    </Button>
+                  </div>
+                  <Input
+                    type="text"
+                    placeholder="Termo de busca no Google Places (padrão: Destino)"
+                    value={destPlaceQuery}
+                    onChange={(e) => setDestPlaceQuery(e.target.value)}
+                    className="h-8 border-dashed border-slate-200 rounded-lg text-[11px] bg-white"
+                  />
+                  {destPlaceResults.length > 0 && (
+                    <div className="max-h-36 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100 bg-white">
+                      {destPlaceResults.map((place) => (
+                        <button
+                          key={place.providerPlaceId}
+                          type="button"
+                          onClick={() => {
+                            setDestProviderPlaceId(place.providerPlaceId);
+                            setDestPlaceResults([]);
+                          }}
+                          className="w-full text-left px-2.5 py-2 hover:bg-slate-50 transition-colors cursor-pointer"
+                        >
+                          <div className="font-semibold text-slate-800 text-[11px]">{place.name}</div>
+                          <div className="text-[10px] text-slate-500 truncate">{place.formattedAddress}</div>
+                          <div className="text-[9px] font-mono text-slate-400">{place.providerPlaceId}</div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
