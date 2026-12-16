@@ -80,7 +80,7 @@ export default function LoginPage() {
         <svg className="absolute w-full h-full opacity-60" xmlns="http://www.w3.org/2000/svg">
           {/* Route 1: Top-Left to Right */}
           <path
-            d="M-50,150 C200,80 350,380 650,200 C800,100 1100,280 1350,120 C1550,20"
+            d="M-50,150 C200,80 350,380 650,200 C800,100 1100,280 1350,120 C1450,70 1500,40 1550,20"
             fill="none"
             stroke="url(#route-gradient-1)"
             strokeWidth="2"
