@@ -7,8 +7,10 @@
  * - days[].day, days[].title
  * - days[].events[].time, days[].events[].title, days[].events[].desc
  *
- * Destination name/country shown next to a shared itinerary come from the
- * destination record loaded by destinationSlug, not from the itinerary itself.
+ * Core write contract (merged):
+ * - PUT /admin/blog/itineraries/:slug
+ * - required: slug, destinationSlug, title
+ * - remaining site fields travel in the same body / payload
  */
 
 export const BLOG_ITINERARY_STATUSES = [
@@ -69,6 +71,14 @@ export interface BlogItineraryListResponse {
   meta: BlogItineraryListMeta;
 }
 
+export interface BlogItineraryListQuery {
+  page?: number;
+  limit?: number;
+  status?: string;
+  destinationSlug?: string;
+  search?: string;
+}
+
 export const SITE_DESTINATION_SLUGS = [
   'paris',
   'roma',
@@ -83,13 +93,10 @@ export const SITE_DESTINATION_SLUGS = [
   'japao',
 ] as const;
 
-export const EXPECTED_CORE_BLOG_ITINERARY_ROUTES = [
+export const CORE_BLOG_ITINERARY_ROUTES = [
   'GET /admin/blog/itineraries',
-  'POST /admin/blog/itineraries',
-  'GET /admin/blog/itineraries/:id',
-  'PATCH /admin/blog/itineraries/:id',
-  'PATCH /admin/blog/itineraries/:id/publish',
-  'DELETE /admin/blog/itineraries/:id',
+  'PUT /admin/blog/itineraries/:slug',
+  'DELETE /admin/blog/itineraries/:slug',
   'GET /blog/itineraries',
   'GET /blog/itineraries/:slug',
 ] as const;
@@ -127,12 +134,14 @@ export function createEmptyBlogItineraryForm(dayCount = 3): BlogItineraryPayload
     desc: '',
     duration: days.length,
     days,
-    status: 'DRAFT',
+    status: 'PUBLISHED',
   };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }
 
 function asString(value: unknown, fallback = ''): string {
@@ -147,11 +156,11 @@ function asNumber(value: unknown, fallback = 0): number {
   return fallback;
 }
 
-function asStatus(value: unknown): BlogItineraryStatus {
+function asStatus(value: unknown, fallback: BlogItineraryStatus = 'DRAFT'): BlogItineraryStatus {
   const raw = asString(value).toUpperCase();
   return (BLOG_ITINERARY_STATUSES as readonly string[]).includes(raw)
     ? (raw as BlogItineraryStatus)
-    : 'DRAFT';
+    : fallback;
 }
 
 export function unwrapCorePayload(payload: unknown): unknown {
@@ -169,6 +178,22 @@ export function unwrapCoreListPayload(payload: unknown): unknown {
   }
   if ('data' in root && root.data !== undefined) return root.data;
   return payload;
+}
+
+function flattenItinerarySource(raw: unknown): Record<string, unknown> {
+  const item = asRecord(raw) || {};
+  const payload = asRecord(item.payload);
+  if (!payload) return item;
+  return {
+    ...payload,
+    id: item.id ?? payload.id,
+    slug: item.slug || payload.slug,
+    destinationSlug: item.destinationSlug || payload.destinationSlug,
+    title: item.title || payload.title,
+    status: item.status || payload.status,
+    createdAt: item.createdAt || payload.createdAt,
+    updatedAt: item.updatedAt || payload.updatedAt,
+  };
 }
 
 function normalizeEvent(raw: unknown): BlogItineraryEvent {
@@ -200,7 +225,7 @@ export function normalizeBlogItineraryResponse(raw: unknown): BlogItinerary {
 }
 
 export function normalizeBlogItinerary(raw: unknown): BlogItinerary {
-  const item = asRecord(raw) || {};
+  const item = flattenItinerarySource(raw);
   const days = Array.isArray(item.days) ? item.days.map(normalizeDay) : [];
   const duration = asNumber(item.duration, days.length);
   return {
@@ -211,7 +236,7 @@ export function normalizeBlogItinerary(raw: unknown): BlogItinerary {
     desc: asString(item.desc || item.description),
     duration: duration || days.length,
     days,
-    status: asStatus(item.status),
+    status: asStatus(item.status, item.status ? 'DRAFT' : 'PUBLISHED'),
     publishedAt: item.publishedAt ? asString(item.publishedAt) : null,
     createdAt: asString(item.createdAt),
     updatedAt: asString(item.updatedAt),
@@ -232,9 +257,9 @@ export function normalizeBlogItineraryList(
       data,
       meta: {
         total: data.length,
-        page,
-        limit,
-        totalPages: Math.max(1, Math.ceil(data.length / limit)),
+        page: 1,
+        limit: data.length || limit,
+        totalPages: 1,
       },
     };
   }
@@ -270,6 +295,42 @@ export function normalizeBlogItineraryList(
   };
 }
 
+export function filterBlogItineraries(
+  items: BlogItinerary[],
+  query: BlogItineraryListQuery = {},
+): BlogItineraryListResponse {
+  const page = query.page && query.page > 0 ? query.page : 1;
+  const limit = query.limit && query.limit > 0 ? query.limit : 10;
+  const search = query.search?.trim().toLowerCase() || '';
+  const status = query.status?.trim().toUpperCase() || '';
+  const destinationSlug = query.destinationSlug?.trim() || '';
+
+  const filtered = items.filter((item) => {
+    if (status && item.status !== status) return false;
+    if (destinationSlug && item.destinationSlug !== destinationSlug) return false;
+    if (!search) return true;
+    return [item.title, item.slug, item.desc, item.destinationSlug]
+      .join(' ')
+      .toLowerCase()
+      .includes(search);
+  });
+
+  const total = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const resolvedPage = Math.min(page, totalPages);
+  const start = (resolvedPage - 1) * limit;
+
+  return {
+    data: filtered.slice(start, start + limit),
+    meta: {
+      total,
+      page: resolvedPage,
+      limit,
+      totalPages,
+    },
+  };
+}
+
 export function toBlogItineraryPayload(form: BlogItineraryPayload): BlogItineraryPayload {
   const days = form.days.map((day, index) => ({
     day: day.day.trim() || `Dia ${index + 1}`,
@@ -294,9 +355,11 @@ export function toBlogItineraryPayload(form: BlogItineraryPayload): BlogItinerar
 
 export function validateBlogItinerary(form: BlogItineraryPayload): string[] {
   const errors: string[] = [];
+  const slug = form.slug?.trim() || slugifyBlogItinerary(form.title);
+  if (!slug) errors.push('Informe o slug do roteiro.');
   if (!form.title.trim()) errors.push('Informe o título do roteiro.');
-  if (!form.desc.trim()) errors.push('Informe a descrição do roteiro.');
   if (!form.destinationSlug.trim()) errors.push('Informe o slug do destino.');
+  if (!form.desc.trim()) errors.push('Informe a descrição do roteiro.');
   if (!Number.isInteger(form.duration) || form.duration < 1) {
     errors.push('A duração precisa ser um número inteiro de dias.');
   }

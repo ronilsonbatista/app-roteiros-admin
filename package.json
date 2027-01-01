@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --test src/lib/blog-itinerary.test.ts"
+    "test": "node --experimental-strip-types --test src/lib/blog-itinerary.test.ts src/lib/site-content.test.ts"
   },
   "engines": {
     "node": "22.x"

@@ -17,9 +17,10 @@ interface BlogItineraryEditorProps {
   value: BlogItineraryPayload;
   onChange: (next: BlogItineraryPayload) => void;
   disabled?: boolean;
+  slugLocked?: boolean;
 }
 
-export function BlogItineraryEditor({ value, onChange, disabled }: BlogItineraryEditorProps) {
+export function BlogItineraryEditor({ value, onChange, disabled, slugLocked }: BlogItineraryEditorProps) {
   const update = (patch: Partial<BlogItineraryPayload>) => onChange({ ...value, ...patch });
 
   const updateDay = (dayIndex: number, patch: Partial<BlogItineraryPayload['days'][number]>) => {
@@ -87,6 +88,10 @@ export function BlogItineraryEditor({ value, onChange, disabled }: BlogItinerary
             placeholder="Ex: Roteiro Paris 3 dias: O Clássico Essencial"
             onChange={(e) => {
               const title = e.target.value;
+              if (slugLocked) {
+                update({ title });
+                return;
+              }
               const nextSlug = !value.slug || value.slug === slugifyBlogItinerary(value.title)
                 ? slugifyBlogItinerary(title)
                 : value.slug;
@@ -97,10 +102,10 @@ export function BlogItineraryEditor({ value, onChange, disabled }: BlogItinerary
         </label>
 
         <label className="space-y-1">
-          <span className="font-semibold text-slate-700">Slug da URL</span>
+          <span className="font-semibold text-slate-700">Slug da URL *</span>
           <Input
             value={value.slug || ''}
-            disabled={disabled}
+            disabled={disabled || slugLocked}
             placeholder="paris-3-dias"
             onChange={(e) => update({ slug: e.target.value })}
             className="text-xs h-9 bg-slate-50 font-mono"
