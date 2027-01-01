@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
 import { 
   FileText, 
   Plus, 
@@ -267,6 +268,15 @@ export default function BlogAdminPage() {
               <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${isLoading ? 'animate-spin text-[#001F5B]' : ''}`} />
               Atualizar
             </Button>
+            <Link href="/blog/itineraries">
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-xs h-9 bg-white border-slate-200 text-slate-700"
+              >
+                Roteiros do blog
+              </Button>
+            </Link>
             <Button
               size="sm"
               onClick={handleOpenCreate}
