@@ -95,7 +95,7 @@ export default function Sidebar({ className, onItemClick }: SidebarProps) {
     {
       title: 'CONTEÚDO',
       items: [
-        { name: 'Blog & CMS', href: '/blog', icon: FileText },
+        { name: 'Conteúdo do site', href: '/blog', icon: FileText, exact: true },
       ],
     },
     {
